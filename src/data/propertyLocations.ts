@@ -23,6 +23,12 @@ export interface PropertyLocationProfile {
     phone: string;
     mapUrl: string;
   };
+  waterUtility: {
+    name: string;
+    phone: string;
+    mapUrl: string;
+    keywords: string[];
+  };
   isps: {
     name: string;
     type: string;
@@ -57,6 +63,12 @@ export const KNOWN_PROPERTY_PROFILES: PropertyLocationProfile[] = [
       name: 'Georgia Power',
       phone: '1-888-891-0938',
       mapUrl: 'https://outagemap.georgiapower.com/',
+    },
+    waterUtility: {
+      name: 'Atlanta Dept. of Watershed Management (DWM)',
+      phone: '404-546-0311',
+      mapUrl: 'https://www.atlantawatershed.org/',
+      keywords: ['atlanta', 'fulton', 'south fulton', 'camp creek', 'dekalb', 'watershed', 'metro atlanta'],
     },
     isps: [
       {
@@ -128,6 +140,12 @@ export const KNOWN_PROPERTY_PROFILES: PropertyLocationProfile[] = [
       phone: '1-800-468-8243',
       mapUrl: 'https://www.fpl.com/storm/outage-map.html',
     },
+    waterUtility: {
+      name: 'Miami-Dade Water & Sewer Dept. (WASD)',
+      phone: '305-665-7477',
+      mapUrl: 'https://www.miamidade.gov/global/water/home.page',
+      keywords: ['miami beach', 'miami-dade', 'miami', 'south beach', 'wasd'],
+    },
     isps: [
       {
         name: 'AT&T Fiber',
@@ -190,6 +208,12 @@ export const KNOWN_PROPERTY_PROFILES: PropertyLocationProfile[] = [
       name: 'Blue Ridge Mountain EMC',
       phone: '1-706-379-3121',
       mapUrl: 'https://www.brmemc.com/outage-map',
+    },
+    waterUtility: {
+      name: 'City of Blue Ridge Water Dept. / Fannin County',
+      phone: '706-632-2091',
+      mapUrl: 'https://www.cityofblueridgega.gov/',
+      keywords: ['blue ridge', 'fannin', 'ellijay', 'gilmer', 'north georgia'],
     },
     isps: [
       {
@@ -304,6 +328,7 @@ export function resolvePropertyProfile(property?: { id?: string; name?: string; 
     lng: -84.5262,
     imageUrl: property.images && property.images[0] ? (typeof property.images[0] === 'string' ? property.images[0] : property.images[0].url) : KNOWN_PROPERTY_PROFILES[0].imageUrl,
     powerUtility: KNOWN_PROPERTY_PROFILES[0].powerUtility,
+    waterUtility: KNOWN_PROPERTY_PROFILES[0].waterUtility,
     isps: KNOWN_PROPERTY_PROFILES[0].isps,
     mobileCarriers: KNOWN_PROPERTY_PROFILES[0].mobileCarriers,
   };

@@ -7593,6 +7593,252 @@ async function startServer() {
     }
   });
 
+  // --- LIVE AREA MAJOR WATER MAIN OUTAGES & BOIL WATER ADVISORIES ---
+  interface WaterOutageAlertItem {
+    id: string;
+    title: string;
+    source: string;
+    publishedAt: string;
+    timeAgo: string;
+    severity: "major" | "advisory";
+    url: string;
+  }
+
+  interface WaterOutageCacheEntry {
+    expiresAt: number;
+    payload: {
+      success: boolean;
+      checkedAt: string;
+      areaLabel: string;
+      utilityName: string;
+      outages: WaterOutageAlertItem[];
+    };
+  }
+
+  const waterOutagesCache = new Map<string, WaterOutageCacheEntry>();
+  const WATER_OUTAGES_CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
+  const WATER_OUTAGES_MAX_AGE_MS = 96 * 60 * 60 * 1000; // 4 days (96h) recency window
+
+  const sanitizeQueryText = (val: unknown, maxLen = 80): string => {
+    if (typeof val !== "string") return "";
+    return val
+      .replace(/[^\w\s.,&/'()-]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, maxLen);
+  };
+
+  const decodeXmlEntities = (str: string): string => {
+    return str
+      .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
+      .replace(/&amp;/g, "&")
+      .replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">")
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;|&apos;/g, "'")
+      .replace(/&nbsp;/g, " ")
+      .replace(/&#(\d+);/g, (_, num) => {
+        const code = parseInt(num, 10);
+        return code >= 32 && code <= 126 ? String.fromCharCode(code) : " ";
+      })
+      .replace(/<[^>]*>/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  };
+
+  const formatRelativeTimeAgo = (msTimestamp: number): string => {
+    const diffMs = Math.max(0, Date.now() - msTimestamp);
+    const diffMins = Math.floor(diffMs / 60000);
+    if (diffMins < 60) return `${Math.max(1, diffMins)}m ago`;
+    const diffHours = Math.floor(diffMins / 60);
+    if (diffHours < 24) return `${diffHours}h ago`;
+    const diffDays = Math.floor(diffHours / 24);
+    return `${diffDays}d ago`;
+  };
+
+  const isSafeHttpUrl = (rawUrl: string): boolean => {
+    try {
+      const parsed = new URL(rawUrl);
+      return parsed.protocol === "https:" || parsed.protocol === "http:";
+    } catch {
+      return false;
+    }
+  };
+
+  app.get("/api/water-outages", async (req, res) => {
+    try {
+      const city = sanitizeQueryText(req.query.city, 50) || "Atlanta";
+      const state = sanitizeQueryText(req.query.state, 20) || "GA";
+      const countyRaw = sanitizeQueryText(req.query.county, 60);
+      const countyCore = countyRaw.replace(/\([^)]*\)/g, "").replace(/\bcounty\b/gi, "").trim();
+      const utilityName = sanitizeQueryText(req.query.utilityName, 80) || "Local Water Utility";
+      const rawKeywords = sanitizeQueryText(req.query.keywords, 180);
+      const forceRefresh = req.query.refresh === "true" || req.query.refresh === "1";
+
+      const cacheKey = `${city.toLowerCase()}|${state.toLowerCase()}|${countyCore.toLowerCase()}`;
+      const cached = waterOutagesCache.get(cacheKey);
+      if (!forceRefresh && cached && cached.expiresAt > Date.now()) {
+        return res.json(cached.payload);
+      }
+
+      // Build focused local query for recent major water main breaks, outages & boil water advisories
+      const areaTerms = Array.from(
+        new Set(
+          [city, countyCore]
+            .filter((t) => t.length >= 3)
+            .map((t) => `"${t}"`)
+        )
+      );
+      const areaClause = areaTerms.length > 0 ? `(${areaTerms.join(" OR ")})` : `"${city}"`;
+      const searchQuery = `("water main break" OR "water main outage" OR "boil water advisory" OR "major water outage" OR "water service outage") ${areaClause} ${state} when:4d`;
+      const rssUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(searchQuery)}&hl=en-US&gl=US&ceid=US:en`;
+
+      const localKeywords = Array.from(
+        new Set(
+          [
+            city.toLowerCase(),
+            countyCore.toLowerCase(),
+            ...rawKeywords
+              .split(",")
+              .map((k) => k.trim().toLowerCase())
+              .filter((k) => k.length >= 3),
+          ].filter((k) => k.length >= 3)
+        )
+      );
+
+      const waterIssueRegex =
+        /\b(water main|boil water|water outage|water break|water service|water pressure|watershed|water line break|water shutoff|water shut-off|no water|main break)\b/i;
+      const resolvedOnlyRegex =
+        /\b(advisory lifted|boil water lifted|rescinded|all[- ]clear|fully restored|back to normal|repaired|restored|service restored)\b/i;
+      const majorSeverityRegex =
+        /\b(water main break|major water|water main outage|water outage|water shutoff|water shut-off|no water|ruptured|burst|sinkhole)\b/i;
+
+      const controller = new AbortController();
+      const timeoutHandle = setTimeout(() => controller.abort(), 8000);
+
+      let xmlText = "";
+      try {
+        const rssRes = await fetch(rssUrl, {
+          signal: controller.signal,
+          headers: {
+            "User-Agent": "Mozilla/5.0 (compatible; CSHPropertiesAlerts/1.0)",
+            Accept: "application/rss+xml, application/xml, text/xml;q=0.9",
+          },
+        });
+        if (rssRes.ok) {
+          xmlText = await rssRes.text();
+        }
+      } catch (fetchErr: any) {
+        console.warn("[API /api/water-outages] Upstream RSS fetch notice:", fetchErr?.message || fetchErr);
+      } finally {
+        clearTimeout(timeoutHandle);
+      }
+
+      const parsedItems: (WaterOutageAlertItem & { pubMs: number; wordSet: Set<string> })[] = [];
+      const itemRegex = /<item>([\s\S]*?)<\/item>/gi;
+      let match: RegExpExecArray | null;
+      const nowMs = Date.now();
+
+      while ((match = itemRegex.exec(xmlText)) !== null) {
+        const block = match[1];
+        const rawTitle = (block.match(/<title>([\s\S]*?)<\/title>/i) || [])[1] || "";
+        const rawLink = (block.match(/<link>([\s\S]*?)<\/link>/i) || [])[1] || "";
+        const rawPubDate = (block.match(/<pubDate>([\s\S]*?)<\/pubDate>/i) || [])[1] || "";
+        const rawSource = (block.match(/<source[^>]*>([\s\S]*?)<\/source>/i) || [])[1] || "";
+        const rawDesc = (block.match(/<description>([\s\S]*?)<\/description>/i) || [])[1] || "";
+
+        const source = decodeXmlEntities(rawSource) || "Local News";
+        let title = decodeXmlEntities(rawTitle);
+        if (source && title.endsWith(` - ${source}`)) {
+          title = title.slice(0, -(` - ${source}`.length)).trim();
+        }
+        const description = decodeXmlEntities(rawDesc);
+        const link = decodeXmlEntities(rawLink);
+
+        if (!title || !isSafeHttpUrl(link)) continue;
+
+        const pubMs = Date.parse(rawPubDate);
+        if (isNaN(pubMs) || nowMs - pubMs > WATER_OUTAGES_MAX_AGE_MS || pubMs > nowMs + 6 * 60 * 60 * 1000) {
+          continue;
+        }
+
+        const combinedText = `${title} ${description}`;
+        if (!waterIssueRegex.test(combinedText)) continue;
+
+        // Skip articles strictly announcing that an advisory was already lifted or break repaired
+        if (resolvedOnlyRegex.test(title)) continue;
+
+        // Verify local geographic relevance
+        const combinedLower = combinedText.toLowerCase();
+        const matchesArea = localKeywords.some((kw) => combinedLower.includes(kw));
+        if (!matchesArea) continue;
+
+        // Build normalized word set for headline deduplication
+        const words = title
+          .toLowerCase()
+          .replace(/[^a-z0-9\s]/g, " ")
+          .split(/\s+/)
+          .filter((w) => w.length > 3 && !["water", "main", "break", "outage", "boil", "advisory", "issued", "area", "causes", "after", "near", "with", "from", "that", "this", "county", "metro"].includes(w));
+        const wordSet = new Set(words);
+
+        const isDuplicate = parsedItems.some((existing) => {
+          if (existing.title.toLowerCase() === title.toLowerCase()) return true;
+          if (wordSet.size === 0 || existing.wordSet.size === 0) return false;
+          let overlap = 0;
+          wordSet.forEach((w) => {
+            if (existing.wordSet.has(w)) overlap++;
+          });
+          const ratio = overlap / Math.min(wordSet.size, existing.wordSet.size);
+          return ratio >= 0.45 || overlap >= 2;
+        });
+
+        if (isDuplicate) continue;
+
+        parsedItems.push({
+          id: `water-${pubMs}-${parsedItems.length}`,
+          title,
+          source,
+          publishedAt: new Date(pubMs).toISOString(),
+          timeAgo: formatRelativeTimeAgo(pubMs),
+          severity: majorSeverityRegex.test(title) ? "major" : "advisory",
+          url: link,
+          pubMs,
+          wordSet,
+        });
+      }
+
+      parsedItems.sort((a, b) => b.pubMs - a.pubMs);
+      const outages: WaterOutageAlertItem[] = parsedItems.slice(0, 5).map(({ pubMs, wordSet, ...rest }) => rest);
+
+      const payload = {
+        success: true,
+        checkedAt: new Date().toISOString(),
+        areaLabel: countyCore ? `${city}, ${state} (${countyCore} County)` : `${city}, ${state}`,
+        utilityName,
+        outages,
+      };
+
+      // Prevent unbounded cache growth
+      if (waterOutagesCache.size >= 50) {
+        const oldestKey = waterOutagesCache.keys().next().value;
+        if (oldestKey) waterOutagesCache.delete(oldestKey);
+      }
+      waterOutagesCache.set(cacheKey, {
+        expiresAt: Date.now() + WATER_OUTAGES_CACHE_TTL_MS,
+        payload,
+      });
+
+      res.json(payload);
+    } catch (err: any) {
+      console.error("[API] Error fetching water main outages:", err?.message || err);
+      res.status(500).json({
+        success: false,
+        outages: [],
+        error: "Unable to check live water main outage feed right now.",
+      });
+    }
+  });
+
   // ==========================================
   // EVENTS LINEUP PUBLICATION ROUTES
   // ==========================================

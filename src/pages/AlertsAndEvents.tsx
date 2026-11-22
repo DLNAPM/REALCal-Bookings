@@ -80,6 +80,16 @@ interface NwsAlert {
   expires?: string;
 }
 
+interface WaterOutageAlert {
+  id: string;
+  title: string;
+  source: string;
+  publishedAt: string;
+  timeAgo: string;
+  severity: 'major' | 'advisory';
+  url: string;
+}
+
 export function AlertsAndEvents() {
   const { user, loading: authLoading } = useAuth();
   const navigate = useNavigate();
@@ -127,6 +137,11 @@ export function AlertsAndEvents() {
   const [simulatedOutageActive, setSimulatedOutageActive] = useState<boolean>(false);
   const [networkPingLatency, setNetworkPingLatency] = useState<number>(12);
   const [isPingingNetwork, setIsPingingNetwork] = useState<boolean>(false);
+  const [waterOutages, setWaterOutages] = useState<WaterOutageAlert[]>([]);
+  const [waterOutagesLoading, setWaterOutagesLoading] = useState<boolean>(true);
+  const [waterOutagesCheckedAt, setWaterOutagesCheckedAt] = useState<string | null>(null);
+  const [waterOutagesError, setWaterOutagesError] = useState<boolean>(false);
+  const [waterRefreshSeed, setWaterRefreshSeed] = useState<number>(0);
 
   // Sign in handler
   const handleSignIn = async () => {
@@ -309,6 +324,58 @@ export function AlertsAndEvents() {
     };
   }, [activePropertyProfile, refreshSeed]);
 
+  // Fetch live current major water main outages & boil water advisories for the selected property's area
+  useEffect(() => {
+    let isCancelled = false;
+    setWaterOutagesLoading(true);
+    setWaterOutagesError(false);
+
+    const fetchWaterOutages = async () => {
+      try {
+        const params = new URLSearchParams({
+          city: activePropertyProfile.city,
+          state: activePropertyProfile.state,
+          county: activePropertyProfile.county,
+          utilityName: activePropertyProfile.waterUtility.name,
+          keywords: activePropertyProfile.waterUtility.keywords.join(','),
+          ...(refreshSeed > 0 || waterRefreshSeed > 0 ? { refresh: '1' } : {}),
+        });
+        const res = await fetch(`/api/water-outages?${params.toString()}`);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        if (!isCancelled && data?.success) {
+          setWaterOutages(Array.isArray(data.outages) ? data.outages : []);
+          setWaterOutagesCheckedAt(
+            new Date(data.checkedAt || Date.now()).toLocaleTimeString('en-US', {
+              hour: 'numeric',
+              minute: '2-digit',
+              hour12: true,
+            })
+          );
+        } else if (!isCancelled) {
+          setWaterOutages([]);
+          setWaterOutagesError(true);
+        }
+      } catch (err) {
+        if (!isCancelled) {
+          console.warn('Could not fetch live water main outages:', err);
+          setWaterOutages([]);
+          setWaterOutagesError(true);
+        }
+      } finally {
+        if (!isCancelled) {
+          setWaterOutagesLoading(false);
+        }
+      }
+    };
+
+    fetchWaterOutages();
+
+    return () => {
+      isCancelled = true;
+    };
+  }, [activePropertyProfile, refreshSeed, waterRefreshSeed]);
+
   // Automatically load live upcoming events (current day to +30 days) whenever property or refresh triggers change
   useEffect(() => {
     if (!user) return;
@@ -406,6 +473,7 @@ export function AlertsAndEvents() {
 
   const handlePingNetwork = () => {
     setIsPingingNetwork(true);
+    setWaterRefreshSeed((prev) => prev + 1);
     setTimeout(() => {
       setNetworkPingLatency(Math.floor(Math.random() * 5) + 9);
       setIsPingingNetwork(false);
@@ -1027,12 +1095,24 @@ export function AlertsAndEvents() {
 
                   <div className="flex items-center gap-2">
                     <span className={`px-2.5 py-1 rounded-full text-[11px] font-extrabold flex items-center gap-1.5 ${
-                      simulatedOutageActive 
-                        ? 'bg-amber-100 text-amber-800' 
-                        : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                      waterOutages.length > 0
+                        ? 'bg-red-50 text-red-700 border border-red-200'
+                        : simulatedOutageActive 
+                          ? 'bg-amber-100 text-amber-800' 
+                          : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                     }`}>
-                      <span className={`w-2 h-2 rounded-full ${simulatedOutageActive ? 'bg-amber-500' : 'bg-emerald-500'}`}></span>
-                      {simulatedOutageActive ? 'Maintenance in Area' : '0 Outages Reported'}
+                      <span className={`w-2 h-2 rounded-full ${
+                        waterOutages.length > 0
+                          ? 'bg-red-500 animate-pulse'
+                          : simulatedOutageActive
+                            ? 'bg-amber-500'
+                            : 'bg-emerald-500'
+                      }`}></span>
+                      {waterOutages.length > 0
+                        ? `${waterOutages.length} Water Main ${waterOutages.length === 1 ? 'Alert' : 'Alerts'}`
+                        : simulatedOutageActive
+                          ? 'Maintenance in Area'
+                          : '0 Outages Reported'}
                     </span>
                     <button
                       type="button"
@@ -1158,6 +1238,140 @@ export function AlertsAndEvents() {
                     >
                       Outage Map <ExternalLink size={11} />
                     </a>
+                  </div>
+
+                  {/* Major Water Main Outages & Municipal Water Supply Status */}
+                  <div
+                    className={`mt-2.5 p-3 rounded-xl border transition-colors ${
+                      waterOutages.length > 0
+                        ? 'bg-red-50/70 border-red-200'
+                        : simulatedOutageActive
+                          ? 'bg-amber-50/70 border-amber-200'
+                          : 'bg-slate-50 border-slate-200'
+                    }`}
+                  >
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div className="flex items-start sm:items-center gap-2">
+                        <Droplets
+                          size={16}
+                          className={`shrink-0 mt-0.5 sm:mt-0 ${
+                            waterOutages.length > 0
+                              ? 'text-red-600'
+                              : simulatedOutageActive
+                                ? 'text-amber-600'
+                                : 'text-sky-600'
+                          }`}
+                        />
+                        <div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-bold text-xs text-slate-800">
+                              Water Main &amp; Supply: {activePropertyProfile.waterUtility.name}
+                            </span>
+                            {waterOutagesLoading ? (
+                              <span className="text-[9px] font-bold uppercase px-2 py-0.5 rounded-full bg-slate-200 text-slate-600">
+                                Checking Live Feed...
+                              </span>
+                            ) : waterOutages.length > 0 ? (
+                              <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-red-600 text-white">
+                                {waterOutages.length} Active Major {waterOutages.length === 1 ? 'Outage' : 'Outages'}
+                              </span>
+                            ) : simulatedOutageActive ? (
+                              <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-amber-200 text-amber-900">
+                                Advisory Test
+                              </span>
+                            ) : (
+                              <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
+                                No Major Outages
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[10px] text-slate-500 mt-0.5">
+                            {waterOutagesLoading
+                              ? `Scanning ${activePropertyProfile.city} / ${activePropertyProfile.county} for current major water main breaks & boil water advisories...`
+                              : waterOutages.length > 0
+                                ? `Recent major water main outage or boil water advisory detected in ${activePropertyProfile.serviceArea} • Emergency Line: ${activePropertyProfile.waterUtility.phone}`
+                                : waterOutagesError
+                                  ? `Live feed temporarily unavailable • Check official portal or call 24/7 Dispatch: ${activePropertyProfile.waterUtility.phone}`
+                                  : `No current major water main outages reported in ${activePropertyProfile.serviceArea} • 24/7 Water Dispatch: ${activePropertyProfile.waterUtility.phone}`}
+                          </p>
+                        </div>
+                      </div>
+                      <a
+                        href={activePropertyProfile.waterUtility.mapUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-xs text-indigo-600 hover:text-indigo-800 font-bold flex items-center gap-1 shrink-0"
+                      >
+                        Water Alerts <ExternalLink size={11} />
+                      </a>
+                    </div>
+
+                    {/* Live Major Water Main Outages List (if any detected in area) */}
+                    {!waterOutagesLoading && waterOutages.length > 0 && (
+                      <div className="mt-2.5 pt-2.5 border-t border-red-200/80 space-y-2">
+                        {waterOutages.map((incident) => {
+                          const hasSafeUrl = /^https?:\/\//i.test(incident.url);
+                          return (
+                            <div
+                              key={incident.id}
+                              className="p-2.5 rounded-lg bg-white border border-red-200/90 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                            >
+                              <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-1.5 mb-0.5">
+                                  <span
+                                    className={`text-[9px] font-black uppercase px-1.5 py-0.5 rounded ${
+                                      incident.severity === 'major'
+                                        ? 'bg-red-100 text-red-800'
+                                        : 'bg-amber-100 text-amber-900'
+                                    }`}
+                                  >
+                                    {incident.severity === 'major' ? 'Major Water Main Outage' : 'Water Advisory'}
+                                  </span>
+                                  <span className="text-[10px] font-semibold text-slate-500">
+                                    {incident.source} &bull; {incident.timeAgo}
+                                  </span>
+                                </div>
+                                <p className="text-xs font-bold text-slate-900 leading-snug">
+                                  {incident.title}
+                                </p>
+                              </div>
+                              {hasSafeUrl && (
+                                <a
+                                  href={incident.url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="text-[11px] font-bold text-red-700 hover:text-red-900 hover:underline flex items-center gap-1 shrink-0"
+                                >
+                                  Details <ExternalLink size={10} />
+                                </a>
+                              )}
+                            </div>
+                          );
+                        })}
+                        {waterOutagesCheckedAt && (
+                          <p className="text-[10px] text-red-700/80 font-medium">
+                            Live municipal &amp; local news feed checked at {waterOutagesCheckedAt}
+                          </p>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Simulated Water Outage Preview when Admin toggles test switch */}
+                    {!waterOutagesLoading && waterOutages.length === 0 && simulatedOutageActive && (
+                      <div className="mt-2.5 pt-2.5 border-t border-amber-200/80">
+                        <div className="p-2.5 rounded-lg bg-white border border-amber-200 flex items-start gap-2">
+                          <AlertTriangle size={14} className="text-amber-600 shrink-0 mt-0.5" />
+                          <div>
+                            <p className="text-xs font-bold text-amber-900">
+                              Simulated Alert Preview: Water Main Repair Advisory ({activePropertyProfile.city})
+                            </p>
+                            <p className="text-[10px] text-amber-800/80 mt-0.5">
+                              Test mode active — no real major water main outage is currently reported for {activePropertyProfile.serviceArea}.
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>
