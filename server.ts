@@ -8086,6 +8086,588 @@ async function startServer() {
     }
   });
 
+  // ============================================================
+  // PROPERTY FILTERS & BATTERIES MAINTENANCE TRACKER & REMINDERS
+  // ============================================================
+  const MAINTENANCE_SCHEDULES_FILE = path.resolve(process.cwd(), "data", "maintenance-schedules.json");
+
+  const MAINTENANCE_ITEM_META: Record<
+    string,
+    { label: string; defaultIntervalDays: number }
+  > = {
+    refrigerator_filter: { label: "Refrigerator Filters", defaultIntervalDays: 180 },
+    kitchen_sink_water_filter: { label: "Kitchen Sink Water Filters", defaultIntervalDays: 180 },
+    ac_filter: { label: "Air Conditioner Filters", defaultIntervalDays: 90 },
+    smartlock_batteries: { label: "SmartLock Batteries", defaultIntervalDays: 180 },
+    smoke_alarm_batteries: { label: "Smoke Alarm Batteries", defaultIntervalDays: 365 },
+  };
+  const MAINTENANCE_ITEM_KEYS = Object.keys(MAINTENANCE_ITEM_META);
+
+  const escapeMaintHtml = (str: string): string =>
+    String(str || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+
+  const getLocalMaintenanceSchedules = (): any[] => {
+    try {
+      if (fs.existsSync(MAINTENANCE_SCHEDULES_FILE)) {
+        const raw = fs.readFileSync(MAINTENANCE_SCHEDULES_FILE, "utf-8");
+        const parsed = JSON.parse(raw);
+        return Array.isArray(parsed) ? parsed : [];
+      }
+    } catch (err) {
+      console.warn("[Maintenance] Could not read local maintenance store:", err);
+    }
+    return [];
+  };
+
+  const saveLocalMaintenanceSchedule = (schedule: any) => {
+    try {
+      const dir = path.dirname(MAINTENANCE_SCHEDULES_FILE);
+      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+      const list = getLocalMaintenanceSchedules().filter(
+        (s: any) => s.propertyId !== schedule.propertyId
+      );
+      list.push(schedule);
+      fs.writeFileSync(MAINTENANCE_SCHEDULES_FILE, JSON.stringify(list, null, 2), "utf-8");
+    } catch (err) {
+      console.error("[Maintenance] Error writing local maintenance store:", err);
+    }
+  };
+
+  const getAllMaintenanceSchedulesMerged = async (): Promise<any[]> => {
+    const map = new Map<string, any>();
+    getLocalMaintenanceSchedules().forEach((s: any) => {
+      if (s?.propertyId) map.set(s.propertyId, s);
+    });
+    if (db) {
+      try {
+        const snap = await db.collection("property_maintenance").get();
+        snap.docs.forEach((d: any) => {
+          const data = { propertyId: d.id, ...d.data() };
+          const existing = map.get(d.id);
+          if (!existing || (data.updatedAt && (!existing.updatedAt || data.updatedAt > existing.updatedAt))) {
+            map.set(d.id, data);
+          }
+        });
+      } catch {
+        // Fallback to local store when Firestore admin credentials are not configured in sandbox
+      }
+    }
+    return Array.from(map.values());
+  };
+
+  const sanitizeMaintenanceSchedule = (propertyId: string, raw: any = {}, existing?: any) => {
+    const leadRaw = parseInt(String(raw.reminderLeadDays ?? existing?.reminderLeadDays ?? 14), 10);
+    const reminderLeadDays = isNaN(leadRaw) ? 14 : Math.min(90, Math.max(1, leadRaw));
+
+    const cleanEmails = (Array.isArray(raw.recipientEmails) ? raw.recipientEmails : existing?.recipientEmails || [])
+      .map((e: any) => String(e || "").trim())
+      .filter((e: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e))
+      .slice(0, 20);
+
+    const cleanPhones = (Array.isArray(raw.recipientPhones) ? raw.recipientPhones : existing?.recipientPhones || [])
+      .map((p: any) => String(p || "").trim())
+      .filter((p: string) => p.replace(/\D/g, "").length >= 10)
+      .slice(0, 20);
+
+    const items: Record<string, any> = {};
+    const rawItems = raw.items && typeof raw.items === "object" ? raw.items : {};
+    const prevItems = existing?.items && typeof existing.items === "object" ? existing.items : {};
+
+    for (const key of MAINTENANCE_ITEM_KEYS) {
+      const meta = MAINTENANCE_ITEM_META[key];
+      const itemIn = rawItems[key] || {};
+      const itemPrev = prevItems[key] || {};
+      const dateRaw = typeof itemIn.lastInstalledDate === "string" ? itemIn.lastInstalledDate.trim() : "";
+      const lastInstalledDate = /^\d{4}-\d{2}-\d{2}$/.test(dateRaw) ? dateRaw : "";
+      const intRaw = parseInt(String(itemIn.intervalDays ?? itemPrev.intervalDays ?? meta.defaultIntervalDays), 10);
+      const intervalDays = isNaN(intRaw) ? meta.defaultIntervalDays : Math.min(1095, Math.max(7, intRaw));
+      const notes = typeof itemIn.notes === "string" ? itemIn.notes.trim().slice(0, 240) : "";
+
+      // Reset lastReminderSentAt if the Admin updated the installation date to a newer cycle
+      const installDateChanged = lastInstalledDate !== (itemPrev.lastInstalledDate || "");
+      items[key] = {
+        lastInstalledDate,
+        intervalDays,
+        notes,
+        lastReminderSentAt: installDateChanged ? null : (itemIn.lastReminderSentAt ?? itemPrev.lastReminderSentAt ?? null),
+        lastReminderForDate: installDateChanged ? null : (itemIn.lastReminderForDate ?? itemPrev.lastReminderForDate ?? null),
+      };
+    }
+
+    return {
+      propertyId,
+      propertyName: String(raw.propertyName || existing?.propertyName || propertyId).trim().slice(0, 128),
+      reminderLeadDays,
+      emailRemindersEnabled: raw.emailRemindersEnabled !== false,
+      smsRemindersEnabled: raw.smsRemindersEnabled !== false,
+      autoRemindersEnabled: raw.autoRemindersEnabled !== false,
+      recipientEmails: Array.from(new Set(cleanEmails)),
+      recipientPhones: Array.from(new Set(cleanPhones)),
+      items,
+      updatedAt: new Date().toISOString(),
+      updatedBy: String(raw.updatedBy || "Admin").trim().slice(0, 128),
+    };
+  };
+
+  const evaluateMaintenanceItemDue = (item: any, leadDays: number) => {
+    if (!item?.lastInstalledDate || !/^\d{4}-\d{2}-\d{2}$/.test(item.lastInstalledDate)) {
+      return { status: "unset" as const, nextDueDate: "", daysRemaining: null as number | null };
+    }
+    const [y, m, d] = item.lastInstalledDate.split("-").map(Number);
+    const interval = Math.max(7, Number(item.intervalDays) || 180);
+    const dueDt = new Date(y, m - 1, d);
+    dueDt.setDate(dueDt.getDate() + interval);
+    const ny = dueDt.getFullYear();
+    const nm = String(dueDt.getMonth() + 1).padStart(2, "0");
+    const nd = String(dueDt.getDate()).padStart(2, "0");
+    const nextDueDate = `${ny}-${nm}-${nd}`;
+
+    const now = new Date();
+    const todayMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const dueMidnight = new Date(ny, Number(nm) - 1, Number(nd)).getTime();
+    const daysRemaining = Math.round((dueMidnight - todayMidnight) / (1000 * 60 * 60 * 24));
+
+    if (daysRemaining < 0) return { status: "overdue" as const, nextDueDate, daysRemaining };
+    if (daysRemaining <= leadDays) return { status: "due_soon" as const, nextDueDate, daysRemaining };
+    return { status: "ok" as const, nextDueDate, daysRemaining };
+  };
+
+  const dispatchMaintenanceReminderForSchedule = async ({
+    schedule,
+    targetItemKeys,
+    includeAllConfigured = false,
+  }: {
+    schedule: any;
+    targetItemKeys?: string[];
+    includeAllConfigured?: boolean;
+  }) => {
+    const leadDays = Number(schedule.reminderLeadDays) || 14;
+    const keysToInspect =
+      Array.isArray(targetItemKeys) && targetItemKeys.length > 0
+        ? targetItemKeys.filter((k) => MAINTENANCE_ITEM_KEYS.includes(k))
+        : MAINTENANCE_ITEM_KEYS;
+
+    const evaluated = keysToInspect
+      .map((key) => {
+        const rec = schedule.items?.[key];
+        const evalRes = evaluateMaintenanceItemDue(rec, leadDays);
+        return {
+          key,
+          label: MAINTENANCE_ITEM_META[key].label,
+          lastInstalledDate: rec?.lastInstalledDate || "",
+          intervalDays: rec?.intervalDays || MAINTENANCE_ITEM_META[key].defaultIntervalDays,
+          notes: rec?.notes || "",
+          ...evalRes,
+        };
+      })
+      .filter((x) => x.lastInstalledDate !== "");
+
+    const dueItems = evaluated.filter((x) => x.status === "overdue" || x.status === "due_soon");
+    const itemsToNotify =
+      Array.isArray(targetItemKeys) && targetItemKeys.length > 0
+        ? evaluated
+        : dueItems.length > 0
+          ? dueItems
+          : includeAllConfigured
+            ? evaluated
+            : [];
+
+    if (itemsToNotify.length === 0) {
+      return {
+        sent: false,
+        itemCount: 0,
+        emailCount: 0,
+        smsCount: 0,
+        simulatedEmail: false,
+        simulatedSms: false,
+        message: `No filter or battery installation dates configured yet for ${schedule.propertyName}.`,
+        schedule,
+      };
+    }
+
+    // Resolve recipient emails & phones (fallback to enabled property_managers if none saved on schedule)
+    let emails: string[] = Array.isArray(schedule.recipientEmails) ? [...schedule.recipientEmails] : [];
+    let phones: string[] = Array.isArray(schedule.recipientPhones) ? [...schedule.recipientPhones] : [];
+
+    if ((emails.length === 0 || phones.length === 0) && db) {
+      try {
+        const mgrSnap = await db.collection("property_managers").where("enabled", "==", true).get();
+        mgrSnap.docs.forEach((doc: any) => {
+          const m = doc.data();
+          if (emails.length === 0 && m?.email) emails.push(String(m.email).trim());
+          if (phones.length === 0 && m?.phone) phones.push(String(m.phone).trim());
+        });
+      } catch {
+        // ignore sandbox firestore permission warning
+      }
+    }
+
+    emails = Array.from(new Set(emails.filter((e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e))));
+    phones = Array.from(new Set(phones.filter((p) => p.replace(/\D/g, "").length >= 10)));
+
+    const overdueCount = itemsToNotify.filter((i) => i.status === "overdue").length;
+    const dueSoonCount = itemsToNotify.filter((i) => i.status === "due_soon").length;
+
+    const subjectPrefix =
+      overdueCount > 0
+        ? `ACTION REQUIRED (${overdueCount} Overdue)`
+        : dueSoonCount > 0
+          ? `Maintenance Due Soon (${dueSoonCount})`
+          : `Maintenance Status Summary`;
+    const emailSubject = `${subjectPrefix}: Filters & Batteries — ${schedule.propertyName}`;
+
+    const plainLines = itemsToNotify.map((item) => {
+      const statusText =
+        item.status === "overdue"
+          ? `OVERDUE by ${Math.abs(item.daysRemaining || 0)} day(s)`
+          : item.status === "due_soon"
+            ? item.daysRemaining === 0
+              ? "DUE TODAY"
+              : `Due in ${item.daysRemaining} day(s)`
+            : `Current (${item.daysRemaining} days remaining)`;
+      return `• ${item.label}: ${statusText} | Last Installed: ${item.lastInstalledDate} | Next Due: ${item.nextDueDate}${item.notes ? ` | Note: ${item.notes}` : ""}`;
+    });
+
+    const plainText =
+      `C&SH Group Properties — Property Maintenance Reminder\n` +
+      `Property: ${schedule.propertyName}\n\n` +
+      `Filter & Battery Replacement Schedule:\n` +
+      `${plainLines.join("\n")}\n\n` +
+      `Please log in to the Admin Dashboard once replaced to update the installation date.`;
+
+    const rowsHtml = itemsToNotify
+      .map((item) => {
+        const badgeBg =
+          item.status === "overdue"
+            ? "#fee2e2; color: #991b1b"
+            : item.status === "due_soon"
+              ? "#fef3c7; color: #92400e"
+              : "#d1fae5; color: #065f46";
+        const badgeLabel =
+          item.status === "overdue"
+            ? `OVERDUE (${Math.abs(item.daysRemaining || 0)}d)`
+            : item.status === "due_soon"
+              ? item.daysRemaining === 0
+                ? "DUE TODAY"
+                : `DUE IN ${item.daysRemaining}d`
+              : `GOOD (${item.daysRemaining}d left)`;
+        return `
+          <tr>
+            <td style="padding: 10px 12px; border-bottom: 1px solid #e2e8f0; font-weight: 700; color: #0f172a;">
+              ${escapeMaintHtml(item.label)}
+              ${item.notes ? `<div style="font-weight: 400; font-size: 11px; color: #64748b; margin-top: 2px;">${escapeMaintHtml(item.notes)}</div>` : ""}
+            </td>
+            <td style="padding: 10px 12px; border-bottom: 1px solid #e2e8f0; color: #475569; font-size: 13px;">${escapeMaintHtml(item.lastInstalledDate)}</td>
+            <td style="padding: 10px 12px; border-bottom: 1px solid #e2e8f0; color: #0f172a; font-weight: 700; font-size: 13px;">${escapeMaintHtml(item.nextDueDate)}</td>
+            <td style="padding: 10px 12px; border-bottom: 1px solid #e2e8f0; text-align: right;">
+              <span style="display: inline-block; padding: 3px 8px; border-radius: 999px; font-size: 11px; font-weight: 800; background: ${badgeBg};">${escapeMaintHtml(badgeLabel)}</span>
+            </td>
+          </tr>`;
+      })
+      .join("");
+
+    const emailHtml = `
+      <div style="font-family: Arial, Helvetica, sans-serif; max-width: 640px; margin: 0 auto; border: 1px solid #e2e8f0; border-radius: 14px; overflow: hidden; background: #ffffff;">
+        <div style="background: #0f172a; color: #ffffff; padding: 20px 24px;">
+          <div style="font-size: 11px; text-transform: uppercase; letter-spacing: 1px; color: #fbbf24; font-weight: 700;">C&amp;SH Group Properties &bull; Maintenance Alert</div>
+          <h2 style="margin: 6px 0 0 0; font-size: 20px;">Filters &amp; Batteries Replacement Reminder</h2>
+          <div style="margin-top: 4px; font-size: 13px; color: #cbd5e1;">Property: <strong style="color: #ffffff;">${escapeMaintHtml(schedule.propertyName)}</strong></div>
+        </div>
+        <div style="padding: 20px 24px;">
+          <p style="margin: 0 0 16px 0; font-size: 13px; color: #334155;">
+            Below is the filter and battery replacement status for <strong>${escapeMaintHtml(schedule.propertyName)}</strong>:
+          </p>
+          <table style="width: 100%; border-collapse: collapse; border: 1px solid #e2e8f0; border-radius: 8px; overflow: hidden;">
+            <thead>
+              <tr style="background: #f8fafc; text-align: left; font-size: 11px; text-transform: uppercase; color: #64748b;">
+                <th style="padding: 8px 12px; border-bottom: 1px solid #e2e8f0;">Item</th>
+                <th style="padding: 8px 12px; border-bottom: 1px solid #e2e8f0;">Last Installed</th>
+                <th style="padding: 8px 12px; border-bottom: 1px solid #e2e8f0;">Next Due</th>
+                <th style="padding: 8px 12px; border-bottom: 1px solid #e2e8f0; text-align: right;">Status</th>
+              </tr>
+            </thead>
+            <tbody>${rowsHtml}</tbody>
+          </table>
+          <p style="margin: 18px 0 0 0; font-size: 12px; color: #64748b;">
+            Once replaced, update the <strong>Last Installed Date</strong> in the Admin Dashboard under <em>Property Filters &amp; Batteries Maintenance Tracker</em>.
+          </p>
+        </div>
+      </div>`;
+
+    const smsItemsText = itemsToNotify
+      .map((item) => {
+        const tag =
+          item.status === "overdue"
+            ? `OVERDUE (${Math.abs(item.daysRemaining || 0)}d)`
+            : item.status === "due_soon"
+              ? `Due ${item.nextDueDate}`
+              : `Next due ${item.nextDueDate}`;
+        return `${item.label}: ${tag}`;
+      })
+      .join("; ");
+    const smsBody = `C&SH Maintenance Reminder (${schedule.propertyName}): ${smsItemsText}. Update install dates in Admin Dashboard once replaced.`;
+
+    let emailCount = 0;
+    let simulatedEmail = false;
+    if (schedule.emailRemindersEnabled !== false && emails.length > 0) {
+      if (process.env.SMTP_HOST) {
+        for (const toEmail of emails) {
+          try {
+            await sendSmtpEmail({
+              to: toEmail,
+              subject: emailSubject,
+              text: plainText,
+              html: emailHtml,
+            });
+            emailCount++;
+          } catch (mailErr: any) {
+            console.error(`[Maintenance] Failed sending reminder email to ${toEmail}:`, mailErr.message);
+          }
+        }
+      } else {
+        emailCount = emails.length;
+        simulatedEmail = true;
+        console.warn(`[Maintenance] SMTP_HOST not configured. Simulated email reminder to ${emails.join(", ")}: ${smsBody}`);
+      }
+    }
+
+    let smsCount = 0;
+    let simulatedSms = false;
+    if (schedule.smsRemindersEnabled !== false && phones.length > 0) {
+      const tSid = process.env.TWILIO_ACCOUNT_SID;
+      const tTok = process.env.TWILIO_AUTH_TOKEN;
+      const tFrom = process.env.TWILIO_PHONE_NUMBER;
+      if (tSid && tTok && tSid.startsWith("AC") && !tSid.includes("PROVIDE_REAL") && tFrom) {
+        try {
+          const twilioPkg = await import("twilio");
+          const twilio = twilioPkg.default || twilioPkg;
+          const twilioClient = (twilio as any)(tSid, tTok);
+          for (const phone of phones) {
+            try {
+              await twilioClient.messages.create({
+                body: smsBody,
+                from: tFrom,
+                to: formatPhoneToE164(phone),
+              });
+              smsCount++;
+            } catch (smsErr: any) {
+              console.error(`[Maintenance] Failed sending SMS to ${phone}:`, smsErr.message);
+            }
+          }
+        } catch (twErr: any) {
+          console.error("[Maintenance] Twilio init error:", twErr.message);
+        }
+      } else {
+        smsCount = phones.length;
+        simulatedSms = true;
+        console.warn(`[Maintenance] Twilio not configured. Simulated SMS reminder to ${phones.join(", ")}: ${smsBody}`);
+      }
+    }
+
+    // Stamp lastReminderSentAt on notified items
+    const nowIso = new Date().toISOString();
+    const updatedSchedule = {
+      ...schedule,
+      items: { ...(schedule.items || {}) },
+      updatedAt: nowIso,
+    };
+    if (emailCount > 0 || smsCount > 0) {
+      itemsToNotify.forEach((item) => {
+        if (updatedSchedule.items[item.key]) {
+          updatedSchedule.items[item.key] = {
+            ...updatedSchedule.items[item.key],
+            lastReminderSentAt: nowIso,
+            lastReminderForDate: updatedSchedule.items[item.key].lastInstalledDate || null,
+          };
+        }
+      });
+      saveLocalMaintenanceSchedule(updatedSchedule);
+      if (db) {
+        try {
+          await db.collection("property_maintenance").doc(updatedSchedule.propertyId).set(updatedSchedule, { merge: true });
+        } catch {
+          // ignore sandbox firestore warning
+        }
+      }
+    }
+
+    const channelParts: string[] = [];
+    if (emailCount > 0) channelParts.push(`${emailCount} email(s)${simulatedEmail ? " [preview mode]" : ""}`);
+    if (smsCount > 0) channelParts.push(`${smsCount} text(s)${simulatedSms ? " [preview mode]" : ""}`);
+
+    return {
+      sent: emailCount > 0 || smsCount > 0,
+      itemCount: itemsToNotify.length,
+      emailCount,
+      smsCount,
+      simulatedEmail,
+      simulatedSms,
+      message:
+        channelParts.length > 0
+          ? `Sent ${schedule.propertyName} reminder (${itemsToNotify.length} item(s)) via ${channelParts.join(" & ")}.`
+          : `No active Admin email/SMS recipients selected or channels enabled for ${schedule.propertyName}.`,
+      schedule: updatedSchedule,
+    };
+  };
+
+  // GET /api/maintenance-schedules (Admin only)
+  app.get("/api/maintenance-schedules", async (req, res) => {
+    try {
+      if (!verifyDeviceAdmin(req)) {
+        return res.status(403).json({ success: false, error: "Administrator access required." });
+      }
+      const schedules = await getAllMaintenanceSchedulesMerged();
+      res.json({ success: true, schedules });
+    } catch (err: any) {
+      console.error("[API] Error loading maintenance schedules:", err.message);
+      res.status(500).json({ success: false, error: "Failed to load maintenance schedules." });
+    }
+  });
+
+  // PUT /api/maintenance-schedules/:propertyId (Admin only)
+  app.put("/api/maintenance-schedules/:propertyId", async (req, res) => {
+    try {
+      if (!verifyDeviceAdmin(req)) {
+        return res.status(403).json({ success: false, error: "Administrator access required." });
+      }
+      const propertyId = String(req.params.propertyId || "").trim();
+      if (!/^[a-zA-Z0-9_-]{1,128}$/.test(propertyId)) {
+        return res.status(400).json({ success: false, error: "Invalid property ID." });
+      }
+
+      const existingList = await getAllMaintenanceSchedulesMerged();
+      const existing = existingList.find((s: any) => s.propertyId === propertyId);
+      const schedule = sanitizeMaintenanceSchedule(propertyId, req.body || {}, existing);
+
+      saveLocalMaintenanceSchedule(schedule);
+      if (db) {
+        try {
+          await db.collection("property_maintenance").doc(propertyId).set(schedule, { merge: true });
+        } catch (dbErr: any) {
+          console.warn("[Maintenance] Firestore sync warning:", dbErr.message);
+        }
+      }
+
+      res.json({ success: true, schedule });
+    } catch (err: any) {
+      console.error("[API] Error saving maintenance schedule:", err.message);
+      res.status(500).json({ success: false, error: "Failed to save maintenance schedule." });
+    }
+  });
+
+  // POST /api/maintenance-schedules/send-reminder (Admin only)
+  app.post("/api/maintenance-schedules/send-reminder", async (req, res) => {
+    try {
+      if (!verifyDeviceAdmin(req)) {
+        return res.status(403).json({ success: false, error: "Administrator access required." });
+      }
+      const propertyId = String(req.body?.propertyId || "").trim();
+      if (!/^[a-zA-Z0-9_-]{1,128}$/.test(propertyId)) {
+        return res.status(400).json({ success: false, error: "Invalid property ID." });
+      }
+      const itemKeys = Array.isArray(req.body?.itemKeys)
+        ? req.body.itemKeys.map((k: any) => String(k))
+        : undefined;
+      const includeAllConfigured = Boolean(req.body?.includeAllConfigured);
+
+      const all = await getAllMaintenanceSchedulesMerged();
+      const schedule = all.find((s: any) => s.propertyId === propertyId);
+      if (!schedule) {
+        return res.status(404).json({
+          success: false,
+          error: "Please enter at least one installation date and save the schedule before sending reminders.",
+        });
+      }
+
+      const result = await dispatchMaintenanceReminderForSchedule({
+        schedule,
+        targetItemKeys: itemKeys,
+        includeAllConfigured,
+      });
+
+      if (!result.sent) {
+        return res.status(400).json({ success: false, error: result.message });
+      }
+
+      res.json({ success: true, ...result });
+    } catch (err: any) {
+      console.error("[API] Error sending maintenance reminder:", err.message);
+      res.status(500).json({ success: false, error: "Failed to send maintenance reminder." });
+    }
+  });
+
+  // Automated & on-demand check for all properties with due/overdue filters & batteries
+  const checkAndSendMaintenanceReminders = async (force = false) => {
+    const schedules = await getAllMaintenanceSchedulesMerged();
+    const nowMs = Date.now();
+    const REPEAT_OVERDUE_COOLDOWN_MS = 7 * 24 * 60 * 60 * 1000; // Re-remind weekly if still overdue
+    let remindersSent = 0;
+    const summaries: string[] = [];
+
+    for (const schedule of schedules) {
+      if (!force && schedule.autoRemindersEnabled === false) continue;
+      const leadDays = Number(schedule.reminderLeadDays) || 14;
+      const dueKeys: string[] = [];
+
+      for (const key of MAINTENANCE_ITEM_KEYS) {
+        const rec = schedule.items?.[key];
+        if (!rec?.lastInstalledDate) continue;
+        const evalRes = evaluateMaintenanceItemDue(rec, leadDays);
+        if (evalRes.status !== "overdue" && evalRes.status !== "due_soon") continue;
+
+        if (!force && rec.lastReminderSentAt && rec.lastReminderForDate === rec.lastInstalledDate) {
+          const lastSentMs = Date.parse(rec.lastReminderSentAt);
+          // For due_soon, remind once per install cycle; for overdue, re-remind at most once every 7 days
+          if (evalRes.status === "due_soon") continue;
+          if (!isNaN(lastSentMs) && nowMs - lastSentMs < REPEAT_OVERDUE_COOLDOWN_MS) continue;
+        }
+        dueKeys.push(key);
+      }
+
+      if (dueKeys.length > 0) {
+        const resObj = await dispatchMaintenanceReminderForSchedule({
+          schedule,
+          targetItemKeys: dueKeys,
+          includeAllConfigured: false,
+        });
+        if (resObj.sent) {
+          remindersSent++;
+          summaries.push(resObj.message);
+        }
+      }
+    }
+
+    return { remindersSent, summaries };
+  };
+
+  // POST /api/maintenance-schedules/check-due (Admin only)
+  app.post("/api/maintenance-schedules/check-due", async (req, res) => {
+    try {
+      if (!verifyDeviceAdmin(req)) {
+        return res.status(403).json({ success: false, error: "Administrator access required." });
+      }
+      const force = Boolean(req.body?.force);
+      const outcome = await checkAndSendMaintenanceReminders(force);
+      res.json({
+        success: true,
+        remindersSent: outcome.remindersSent,
+        summaries: outcome.summaries,
+        message:
+          outcome.remindersSent > 0
+            ? outcome.summaries.join(" ")
+            : "All configured filters & batteries across properties are up to date — no reminders due right now.",
+      });
+    } catch (err: any) {
+      console.error("[API] Error checking due maintenance reminders:", err.message);
+      res.status(500).json({ success: false, error: "Failed to check due maintenance reminders." });
+    }
+  });
+
   // --- VITE / STATIC / FALLBACK ---
 
   if (isProd) {
@@ -8382,6 +8964,19 @@ async function startServer() {
   console.log("[Server] Starting check-out reminders scheduler (running every 60s)...");
   setInterval(checkAndSendCheckoutReminders, 60000);
   checkAndSendCheckoutReminders().catch(console.error);
+
+  // Start automated property filters & batteries maintenance reminder scheduler (hourly)
+  console.log("[Server] Starting property filters & batteries maintenance reminder scheduler (hourly)...");
+  setInterval(() => {
+    checkAndSendMaintenanceReminders(false).catch((err) =>
+      console.warn("[Maintenance] Scheduled reminder check warning:", err?.message || err)
+    );
+  }, 60 * 60 * 1000);
+  setTimeout(() => {
+    checkAndSendMaintenanceReminders(false).catch((err) =>
+      console.warn("[Maintenance] Initial reminder check warning:", err?.message || err)
+    );
+  }, 15000);
 
   app.listen(Number(PORT), "0.0.0.0", () => {
     console.log(`Server running on http://0.0.0.0:${PORT}`);

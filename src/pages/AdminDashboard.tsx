@@ -6,13 +6,14 @@ import { Navigate, useNavigate, Link } from 'react-router-dom';
 import { format, eachDayOfInterval, parseISO, addDays } from 'date-fns';
 import { cn } from '../lib/utils';
 import { BlackoutDate, PricingRule, Booking, Property, PropertyManager, PropertyImage, getImageUrl, getImageRoomNumber, DiscountCode, SurveyResponse, Review, Lease, ReferralLetter } from '../types';
-import { Users, FileDown, TrendingUp, Settings, Plus, Image as ImageIcon, Trash2, Phone, Mail, Calendar as CalendarIcon, DollarSign, LogOut, ArrowLeft, ArrowRight, RefreshCw, MessageSquare, CheckCircle, Loader2, FileText, XCircle, HelpCircle, MapPin, Upload, Database, Ticket, Send, Clock, Bell, BellRing, FileCheck, RotateCw, CheckSquare, Copy, Search, X, AlertTriangle, Video, Eraser, Pencil, Sparkles, Megaphone, Building, Cpu } from 'lucide-react';
+import { Users, FileDown, TrendingUp, Settings, Plus, Image as ImageIcon, Trash2, Phone, Mail, Calendar as CalendarIcon, DollarSign, LogOut, ArrowLeft, ArrowRight, RefreshCw, MessageSquare, CheckCircle, Loader2, FileText, XCircle, HelpCircle, MapPin, Upload, Database, Ticket, Send, Clock, Bell, BellRing, FileCheck, RotateCw, CheckSquare, Copy, Search, X, AlertTriangle, Video, Eraser, Pencil, Sparkles, Megaphone, Building, Cpu, Wrench } from 'lucide-react';
 import { AdvertisementFlyerModal } from '../components/AdvertisementFlyerModal';
 import { ProofOfResidencyModal } from '../components/ProofOfResidencyModal';
 import { AdminAlarmsBanner, AdminAlarmsModal } from '../components/AdminAlarmsPanel';
 import { AdminSurveyReminders } from '../components/AdminSurveyReminders';
 import { AdminReferralLetters } from '../components/AdminReferralLetters';
 import { AdminEventsLineup } from '../components/AdminEventsLineup';
+import { AdminMaintenanceTracker } from '../components/AdminMaintenanceTracker';
 import { INITIAL_REVIEWS } from '../data/initialReviews';
 import { v4 as uuidv4 } from 'uuid';
 
@@ -53,6 +54,7 @@ const formatBookedDateTime = (createdAt: any) => {
 export const AdminDashboard: React.FC = () => {
   const { user, loading } = useAuth();
   const navigate = useNavigate();
+  const [maintenanceAlertsCount, setMaintenanceAlertsCount] = useState<number>(0);
   const [users, setUsers] = useState<any[]>([]);
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [blackouts, setBlackouts] = useState<BlackoutDate[]>([]);
@@ -3763,6 +3765,21 @@ C.&S.H. Group Properties, LLC
                         >
                           <CalendarIcon size={14} className="text-[#c9a86a]" /> Events LineUp
                         </button>
+                        <button
+                          onClick={() => {
+                            const el = document.getElementById('admin-maintenance-tracker-section');
+                            if (el) el.scrollIntoView({ behavior: 'smooth' });
+                          }}
+                          className="text-xs bg-sky-50 text-sky-900 hover:bg-sky-100 border border-sky-300 font-bold px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 shadow-sm cursor-pointer whitespace-nowrap"
+                          title="Track Refrigerator, Kitchen Water & AC Filters, SmartLock & Smoke Alarm Batteries with Admin Email/SMS Reminders"
+                        >
+                          <Wrench size={14} className="text-sky-700" /> Filters &amp; Batteries
+                          {maintenanceAlertsCount > 0 && (
+                            <span className="bg-rose-500 text-white text-[10px] px-1.5 py-0.2 rounded-full font-extrabold ml-0.5">
+                              {maintenanceAlertsCount}
+                            </span>
+                          )}
+                        </button>
                         <div className="relative group">
                             <button onClick={handleSeedTestData} className="text-xs bg-indigo-100 text-indigo-700 font-bold px-3 py-1.5 rounded-lg hover:bg-indigo-200 transition-colors flex items-center gap-1">
                                Seed Test Data
@@ -5724,6 +5741,18 @@ C.&S.H. Group Properties, LLC
             pmContact={pmContact}
             defaultContactPhone={contactUsPhone}
             defaultContactEmail={contactUsEmail}
+          />
+
+          {/* Property Filters & Batteries Maintenance Tracker (Email & SMS Admin Reminders) */}
+          <AdminMaintenanceTracker
+            currentUser={user}
+            properties={properties}
+            propertyManagers={propertyManagers}
+            ceoContact={ceoContact}
+            pmContact={pmContact}
+            defaultContactEmail={contactUsEmail}
+            defaultContactPhone={contactUsPhone}
+            onAlertCountChange={setMaintenanceAlertsCount}
           />
 
           <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm mt-8">
