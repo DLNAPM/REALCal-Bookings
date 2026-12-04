@@ -6,7 +6,7 @@ import { Navigate, useNavigate, Link } from 'react-router-dom';
 import { format, eachDayOfInterval, parseISO, addDays } from 'date-fns';
 import { cn } from '../lib/utils';
 import { BlackoutDate, PricingRule, Booking, Property, PropertyManager, PropertyImage, getImageUrl, getImageRoomNumber, DiscountCode, SurveyResponse, Review, Lease, ReferralLetter } from '../types';
-import { Users, FileDown, TrendingUp, Settings, Plus, Image as ImageIcon, Trash2, Phone, Mail, Calendar as CalendarIcon, DollarSign, LogOut, ArrowLeft, ArrowRight, RefreshCw, MessageSquare, CheckCircle, Loader2, FileText, XCircle, HelpCircle, MapPin, Upload, Database, Ticket, Send, Clock, Bell, BellRing, FileCheck, RotateCw, CheckSquare, Copy, Search, X, AlertTriangle, Video, Eraser, Pencil, Sparkles, Megaphone, Building, Cpu, Wrench } from 'lucide-react';
+import { Users, FileDown, TrendingUp, Settings, Plus, Image as ImageIcon, Trash2, Phone, Mail, Calendar as CalendarIcon, DollarSign, LogOut, ArrowLeft, ArrowRight, RefreshCw, MessageSquare, CheckCircle, Loader2, FileText, XCircle, HelpCircle, MapPin, Upload, Database, Ticket, Send, Clock, Bell, BellRing, FileCheck, RotateCw, CheckSquare, Copy, Search, X, AlertTriangle, Video, Eraser, Pencil, Sparkles, Megaphone, Building, Cpu, Wrench, Briefcase } from 'lucide-react';
 import { AdvertisementFlyerModal } from '../components/AdvertisementFlyerModal';
 import { ProofOfResidencyModal } from '../components/ProofOfResidencyModal';
 import { AdminAlarmsBanner, AdminAlarmsModal } from '../components/AdminAlarmsPanel';
@@ -14,6 +14,7 @@ import { AdminSurveyReminders } from '../components/AdminSurveyReminders';
 import { AdminReferralLetters } from '../components/AdminReferralLetters';
 import { AdminEventsLineup } from '../components/AdminEventsLineup';
 import { AdminMaintenanceTracker } from '../components/AdminMaintenanceTracker';
+import { AdminOfferLetters } from '../components/AdminOfferLetters';
 import { INITIAL_REVIEWS } from '../data/initialReviews';
 import { v4 as uuidv4 } from 'uuid';
 
@@ -3780,6 +3781,16 @@ C.&S.H. Group Properties, LLC
                             </span>
                           )}
                         </button>
+                        <button
+                          onClick={() => {
+                            const el = document.getElementById('admin-offer-letters-section');
+                            if (el) el.scrollIntoView({ behavior: 'smooth' });
+                          }}
+                          className="text-xs bg-indigo-950 text-amber-200 hover:bg-slate-900 border border-amber-400/50 font-bold px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 shadow-sm cursor-pointer whitespace-nowrap"
+                          title="Create Official Property Manager Offer Letters & Employment Document PDFs with Full Legal Name and Rate of Pay"
+                        >
+                          <Briefcase size={14} className="text-amber-300" /> Offer Letters
+                        </button>
                         <div className="relative group">
                             <button onClick={handleSeedTestData} className="text-xs bg-indigo-100 text-indigo-700 font-bold px-3 py-1.5 rounded-lg hover:bg-indigo-200 transition-colors flex items-center gap-1">
                                Seed Test Data
@@ -5753,6 +5764,17 @@ C.&S.H. Group Properties, LLC
             defaultContactEmail={contactUsEmail}
             defaultContactPhone={contactUsPhone}
             onAlertCountChange={setMaintenanceAlertsCount}
+          />
+
+          {/* Property Manager Offer Letters & Employment Documents (PDF with Full Legal Name & Rate of Pay) */}
+          <AdminOfferLetters
+            currentUser={user}
+            properties={properties}
+            propertyManagers={propertyManagers}
+            ceoName={ceoName}
+            pmName={pmName}
+            defaultLeadershipPhone={contactUsPhone}
+            defaultLeadershipEmail={contactUsEmail}
           />
 
           <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm mt-8">

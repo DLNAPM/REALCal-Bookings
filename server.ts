@@ -8668,6 +8668,659 @@ async function startServer() {
     }
   });
 
+  // ============================================================
+  // PROPERTY MANAGER OFFER LETTERS & EMPLOYMENT DOCUMENTS (PDF)
+  // ============================================================
+  const OFFER_LETTERS_FILE = path.resolve(process.cwd(), "data", "offer-letters.json");
+
+  const OFFER_PAY_UNIT_LABELS: Record<string, string> = {
+    hourly: "per hour",
+    weekly: "per week",
+    biweekly: "bi-weekly",
+    monthly: "per month",
+    annual: "per year (Annual Salary)",
+    per_booking: "per managed booking",
+    percentage: "% of gross rental revenue",
+  };
+
+  const formatOfferPayRateServer = (amount: number, unit: string): string => {
+    const num = Number(amount);
+    if (!isFinite(num) || num <= 0) return "Not Specified";
+    if (unit === "percentage") {
+      const pct = Number.isInteger(num) ? String(num) : num.toFixed(2).replace(/\.?0+$/, "");
+      return `${pct}% of gross rental revenue`;
+    }
+    const usd = num.toLocaleString("en-US", {
+      style: "currency",
+      currency: "USD",
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
+    return `${usd} ${OFFER_PAY_UNIT_LABELS[unit] || ""}`.trim();
+  };
+
+  const formatOfferDateServer = (dateStr?: string): string => {
+    if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+      return new Date().toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
+    }
+    const [y, m, d] = dateStr.split("-").map(Number);
+    return new Date(y, m - 1, d).toLocaleDateString("en-US", {
+      month: "long",
+      day: "numeric",
+      year: "numeric",
+    });
+  };
+
+  const getLocalOfferLetters = (): any[] => {
+    try {
+      if (fs.existsSync(OFFER_LETTERS_FILE)) {
+        const raw = fs.readFileSync(OFFER_LETTERS_FILE, "utf-8");
+        const parsed = JSON.parse(raw);
+        return Array.isArray(parsed) ? parsed : [];
+      }
+    } catch (err) {
+      console.warn("[OfferLetters] Could not read local store:", err);
+    }
+    return [];
+  };
+
+  const saveLocalOfferLetter = (doc: any) => {
+    try {
+      const dir = path.dirname(OFFER_LETTERS_FILE);
+      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+      const list = getLocalOfferLetters().filter((x: any) => x.id !== doc.id);
+      list.unshift(doc);
+      fs.writeFileSync(OFFER_LETTERS_FILE, JSON.stringify(list.slice(0, 200), null, 2), "utf-8");
+    } catch (err) {
+      console.error("[OfferLetters] Error writing local store:", err);
+    }
+  };
+
+  const deleteLocalOfferLetter = (id: string) => {
+    try {
+      const list = getLocalOfferLetters().filter((x: any) => x.id !== id);
+      const dir = path.dirname(OFFER_LETTERS_FILE);
+      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(OFFER_LETTERS_FILE, JSON.stringify(list, null, 2), "utf-8");
+    } catch (err) {
+      console.error("[OfferLetters] Error deleting from local store:", err);
+    }
+  };
+
+  const getAllOfferLettersMerged = async (): Promise<any[]> => {
+    const map = new Map<string, any>();
+    getLocalOfferLetters().forEach((d: any) => {
+      if (d?.id) map.set(d.id, d);
+    });
+    if (db) {
+      try {
+        const snap = await db.collection("offer_letters").get();
+        snap.docs.forEach((docSnap: any) => {
+          const data = { id: docSnap.id, ...docSnap.data() };
+          const existing = map.get(docSnap.id);
+          if (!existing || (data.updatedAt && (!existing.updatedAt || data.updatedAt > existing.updatedAt))) {
+            map.set(docSnap.id, data);
+          }
+        });
+      } catch {
+        // Fallback to local store in sandbox
+      }
+    }
+    return Array.from(map.values()).sort((a, b) =>
+      String(b.updatedAt || b.createdAt || "").localeCompare(String(a.updatedAt || a.createdAt || ""))
+    );
+  };
+
+  const sanitizeOfferLetterInput = (raw: any = {}, existing?: any) => {
+    const documentType = raw.documentType === "employment_document" ? "employment_document" : "offer_letter";
+    const status = raw.status === "issued" ? "issued" : "draft";
+    const validUnits = Object.keys(OFFER_PAY_UNIT_LABELS);
+    const payRateUnit = validUnits.includes(raw.payRateUnit) ? raw.payRateUnit : "hourly";
+    const payRateAmount = Math.round(Number(raw.payRateAmount || 0) * 100) / 100;
+    const nowIso = new Date().toISOString();
+    const id =
+      (typeof raw.id === "string" && /^[a-zA-Z0-9_-]{3,80}$/.test(raw.id.trim()) ? raw.id.trim() : "") ||
+      existing?.id ||
+      `pm-doc-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+
+    const year = new Date().getFullYear();
+    const defaultRef = `${documentType === "offer_letter" ? "OFFER" : "EMP"}-${year}-${Math.floor(100000 + Math.random() * 900000)}`;
+    const referenceNumber = String(raw.referenceNumber || existing?.referenceNumber || defaultRef)
+      .replace(/[^a-zA-Z0-9_-]/g, "")
+      .slice(0, 40) || defaultRef;
+
+    const cleanDate = (v: any, fallback = "") =>
+      typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v.trim()) ? v.trim() : fallback;
+
+    return {
+      id,
+      referenceNumber,
+      documentType,
+      status,
+      documentDate: cleanDate(raw.documentDate, new Date().toISOString().split("T")[0]),
+      expirationDate: cleanDate(raw.expirationDate, ""),
+      propertyManagerId: String(raw.propertyManagerId || "").trim().slice(0, 128),
+      fullLegalName: String(raw.fullLegalName || "").trim().slice(0, 140),
+      managerEmail: String(raw.managerEmail || "").trim().slice(0, 200),
+      managerPhone: String(raw.managerPhone || "").trim().slice(0, 40),
+      streetAddress: String(raw.streetAddress || "").trim().slice(0, 180),
+      cityStateZip: String(raw.cityStateZip || "").trim().slice(0, 120),
+      jobTitle: String(raw.jobTitle || "Property Manager").trim().slice(0, 100),
+      employmentClassification: String(raw.employmentClassification || "Full-Time Employee (W-2)").trim().slice(0, 80),
+      assignedPropertyName: String(raw.assignedPropertyName || "All Managed Properties (Portfolio-Wide)").trim().slice(0, 140),
+      startDate: cleanDate(raw.startDate, new Date().toISOString().split("T")[0]),
+      workSchedule: String(raw.workSchedule || "").trim().slice(0, 160),
+      payRateAmount: isFinite(payRateAmount) && payRateAmount > 0 ? payRateAmount : 0,
+      payRateUnit,
+      paySchedule: String(raw.paySchedule || "Bi-Weekly (Every Two Weeks)").trim().slice(0, 80),
+      bonusAndBenefits: String(raw.bonusAndBenefits || "").trim().slice(0, 300),
+      dutiesText: String(raw.dutiesText || "").trim().slice(0, 2500),
+      additionalTerms: String(raw.additionalTerms || "").trim().slice(0, 1500),
+      signatoryName: extractLeadershipFirstLastName(raw.signatoryName) || String(raw.signatoryName || "Housing Management").trim().slice(0, 100),
+      signatoryPhone: String(raw.signatoryPhone || "404-910-3194").trim().slice(0, 40),
+      signatoryEmail: String(raw.signatoryEmail || "candsh@cashgroupproperties.com").trim().slice(0, 160),
+      lastEmailedAt: existing?.lastEmailedAt || null,
+      lastEmailedTo: existing?.lastEmailedTo || null,
+      createdAt: existing?.createdAt || nowIso,
+      updatedAt: nowIso,
+    };
+  };
+
+  function createOfferLetterPDF(docData: any): Promise<Buffer> {
+    return new Promise((resolve, reject) => {
+      try {
+        const isOffer = docData.documentType === "offer_letter";
+        const headingTitle = isOffer ? "OFFICIAL OFFER OF EMPLOYMENT" : "OFFICIAL EMPLOYMENT DOCUMENT";
+        const payFormatted = formatOfferPayRateServer(docData.payRateAmount, docData.payRateUnit);
+        const docDateFormatted = formatOfferDateServer(docData.documentDate);
+        const startDateFormatted = formatOfferDateServer(docData.startDate);
+        const expDateFormatted = docData.expirationDate ? formatOfferDateServer(docData.expirationDate) : "";
+
+        const pdf = new PDFDocument({ margin: 54, size: "LETTER" });
+        const buffers: Buffer[] = [];
+        pdf.on("data", buffers.push.bind(buffers));
+        pdf.on("end", () => resolve(Buffer.concat(buffers)));
+
+        // Executive Navy Header Band
+        pdf.rect(0, 0, 612, 92).fill("#0b192c");
+        pdf.rect(0, 92, 612, 4).fill("#c9a86a");
+
+        pdf.fillColor("#ffffff").font("Helvetica-Bold").fontSize(18).text("C&SH Group Properties, LLC", 54, 24);
+        pdf
+          .fillColor("#cbd5e1")
+          .font("Helvetica")
+          .fontSize(9.5)
+          .text(
+            `E: ${docData.signatoryEmail || "candsh@cashgroupproperties.com"}   |   P: ${docData.signatoryPhone || "404-910-3194"}`,
+            54,
+            49
+          );
+        pdf
+          .fillColor("#94a3b8")
+          .font("Helvetica")
+          .fontSize(8.5)
+          .text("CONFIDENTIAL HUMAN RESOURCES & EMPLOYMENT RECORD", 54, 66);
+
+        pdf
+          .fillColor("#e2c285")
+          .font("Helvetica-Bold")
+          .fontSize(8.5)
+          .text(headingTitle, 330, 24, { width: 228, align: "right" });
+        pdf
+          .fillColor("#ffffff")
+          .font("Courier-Bold")
+          .fontSize(11.5)
+          .text(docData.referenceNumber || "OFFER-DOC", 330, 39, { width: 228, align: "right" });
+        pdf
+          .fillColor("#cbd5e1")
+          .font("Helvetica")
+          .fontSize(9)
+          .text(`Issued: ${docDateFormatted}`, 330, 57, { width: 228, align: "right" });
+
+        // Property Manager Full Legal Name Block
+        let y = 114;
+        const contactParts = [
+          docData.streetAddress,
+          docData.cityStateZip,
+          docData.managerEmail ? `Email: ${docData.managerEmail}` : "",
+          docData.managerPhone ? `Phone: ${docData.managerPhone}` : "",
+        ].filter(Boolean);
+        const legalBoxHeight = contactParts.length > 0 ? 64 : 46;
+
+        pdf.rect(54, y, 504, legalBoxHeight).fillAndStroke("#f8fafc", "#cbd5e1");
+        pdf.rect(54, y, 4, legalBoxHeight).fill("#0b192c");
+
+        pdf
+          .fillColor("#64748b")
+          .font("Helvetica-Bold")
+          .fontSize(8)
+          .text("PROPERTY MANAGER — FULL LEGAL NAME", 68, y + 10);
+        pdf
+          .fillColor("#0f172a")
+          .font("Helvetica-Bold")
+          .fontSize(14)
+          .text(docData.fullLegalName, 68, y + 22, { width: 478 });
+        if (contactParts.length > 0) {
+          pdf
+            .fillColor("#475569")
+            .font("Helvetica")
+            .fontSize(8.8)
+            .text(contactParts.join("  •  "), 68, y + 43, { width: 478 });
+        }
+
+        y += legalBoxHeight + 16;
+
+        // Salutation & Opening Statement
+        pdf
+          .fillColor("#0f172a")
+          .font("Times-Roman")
+          .fontSize(11.5)
+          .text(`Dear ${docData.fullLegalName},`, 54, y);
+        y = pdf.y + 8;
+
+        const openingBody = isOffer
+          ? `C&SH Group Properties, LLC is pleased to extend this formal Offer of Employment to ${docData.fullLegalName} for the position of ${docData.jobTitle}, assigned to ${docData.assignedPropertyName}, with an anticipated start date of ${startDateFormatted}. Below are the official terms of your appointment and offered rate of pay.`
+          : `This official Employment Document formally verifies and confirms the employment engagement and offered rate of pay between C&SH Group Properties, LLC and ${docData.fullLegalName} in the capacity of ${docData.jobTitle}, assigned to ${docData.assignedPropertyName}, effective ${startDateFormatted}.`;
+
+        pdf
+          .fillColor("#1e293b")
+          .font("Times-Roman")
+          .fontSize(10.8)
+          .text(openingBody, 54, y, { width: 504, lineGap: 3 });
+        y = pdf.y + 14;
+
+        // Highlighted Compensation & Offered Rate of Pay Box
+        const compRows: [string, string][] = [
+          ["Full Legal Name", docData.fullLegalName],
+          ["Position / Job Title", docData.jobTitle],
+          ["Employment Classification", docData.employmentClassification],
+          ["Assigned Property", docData.assignedPropertyName],
+          ["Pay Schedule", docData.paySchedule],
+          ["Effective Start Date", startDateFormatted],
+        ];
+        if (docData.workSchedule) compRows.push(["Work Schedule", docData.workSchedule]);
+        if (docData.bonusAndBenefits) compRows.push(["Bonus & Benefits", docData.bonusAndBenefits]);
+
+        const compBoxHeight = 56 + compRows.length * 16 + 10;
+        pdf.rect(54, y, 504, compBoxHeight).fillAndStroke("#eef2ff", "#c7d2fe");
+        pdf.rect(54, y, 504, 44).fill("#1e1b4b");
+
+        pdf
+          .fillColor("#c7d2fe")
+          .font("Helvetica-Bold")
+          .fontSize(8)
+          .text("OFFERED RATE OF PAY & COMPENSATION TERMS", 68, y + 9);
+        pdf
+          .fillColor("#ffffff")
+          .font("Helvetica-Bold")
+          .fontSize(14.5)
+          .text(payFormatted, 68, y + 21, { width: 476 });
+
+        let cy = y + 54;
+        compRows.forEach(([label, value]) => {
+          pdf.fillColor("#475569").font("Helvetica-Bold").fontSize(9).text(`${label}:`, 68, cy, { width: 155 });
+          pdf.fillColor("#0f172a").font("Helvetica").fontSize(9.2).text(value, 228, cy, { width: 318 });
+          cy += 16;
+        });
+
+        y += compBoxHeight + 16;
+
+        // Core Responsibilities
+        const duties = String(docData.dutiesText || "")
+          .split(/\r?\n/)
+          .map((l) => l.replace(/^[•\-*\s]+/, "").trim())
+          .filter(Boolean);
+
+        if (duties.length > 0) {
+          if (y > 620) {
+            pdf.addPage();
+            y = 54;
+          }
+          pdf
+            .fillColor("#0f172a")
+            .font("Helvetica-Bold")
+            .fontSize(10)
+            .text("Core Property Management Responsibilities", 54, y);
+          y = pdf.y + 6;
+          duties.forEach((duty) => {
+            if (y > 690) {
+              pdf.addPage();
+              y = 54;
+            }
+            pdf
+              .fillColor("#1e293b")
+              .font("Helvetica")
+              .fontSize(9.3)
+              .text(`•  ${duty}`, 62, y, { width: 492, lineGap: 2 });
+            y = pdf.y + 4;
+          });
+          y += 8;
+        }
+
+        // Additional Terms
+        if (docData.additionalTerms) {
+          if (y > 640) {
+            pdf.addPage();
+            y = 54;
+          }
+          pdf
+            .fillColor("#0f172a")
+            .font("Helvetica-Bold")
+            .fontSize(10)
+            .text("Additional Terms & Special Provisions", 54, y);
+          y = pdf.y + 5;
+          pdf
+            .fillColor("#1e293b")
+            .font("Times-Roman")
+            .fontSize(10)
+            .text(docData.additionalTerms, 54, y, { width: 504, lineGap: 2.5 });
+          y = pdf.y + 12;
+        }
+
+        // Closing Statement
+        if (y > 590) {
+          pdf.addPage();
+          y = 54;
+        }
+        const closingLine = isOffer
+          ? `We are excited to welcome ${docData.fullLegalName} to C&SH Group Properties, LLC.${
+              expDateFormatted
+                ? ` Please sign and return this Offer Letter on or before ${expDateFormatted} to confirm acceptance of these terms.`
+                : " Please sign below to confirm acceptance of this Offer Letter and offered rate of pay."
+            }`
+          : `This Employment Document is issued by C&SH Group Properties, LLC as an official verification of ${docData.fullLegalName}'s position and offered rate of pay (${payFormatted}).`;
+
+        pdf
+          .fillColor("#334155")
+          .font("Times-Roman")
+          .fontSize(10.2)
+          .text(closingLine, 54, y, { width: 504, lineGap: 2.5 });
+        y = pdf.y + 22;
+
+        // Dual Signature & Acceptance Block
+        if (y > 640) {
+          pdf.addPage();
+          y = 60;
+        }
+        const sigY = y;
+        // Left: Company Signatory
+        pdf.fillColor("#64748b").font("Helvetica-Bold").fontSize(8.5).text("ISSUED & AUTHORIZED BY:", 54, sigY);
+        pdf.strokeColor("#334155").lineWidth(0.8).moveTo(54, sigY + 34).lineTo(270, sigY + 34).stroke();
+        pdf
+          .fillColor("#0f172a")
+          .font("Helvetica-Bold")
+          .fontSize(10)
+          .text(docData.signatoryName || "Housing Management", 54, sigY + 40);
+        pdf.fillColor("#334155").font("Helvetica").fontSize(9).text("C&SH Group Properties, LLC", 54, sigY + 54);
+        pdf.fillColor("#475569").font("Helvetica").fontSize(8.5).text(`Date: ${docDateFormatted}`, 54, sigY + 67);
+
+        // Right: Property Manager Acceptance
+        pdf.fillColor("#64748b").font("Helvetica-Bold").fontSize(8.5).text("ACKNOWLEDGED & ACCEPTED BY:", 318, sigY);
+        pdf.strokeColor("#334155").lineWidth(0.8).moveTo(318, sigY + 34).lineTo(558, sigY + 34).stroke();
+        pdf
+          .fillColor("#0f172a")
+          .font("Helvetica-Bold")
+          .fontSize(10)
+          .text(docData.fullLegalName, 318, sigY + 40, { width: 240 });
+        pdf
+          .fillColor("#334155")
+          .font("Helvetica")
+          .fontSize(9)
+          .text(`Full Legal Name  |  ${docData.jobTitle}`, 318, sigY + 54, { width: 240 });
+        pdf.fillColor("#475569").font("Helvetica").fontSize(8.5).text("Date: ________________________", 318, sigY + 67);
+
+        // Footer
+        pdf.strokeColor("#e2e8f0").lineWidth(0.8).moveTo(54, 742).lineTo(558, 742).stroke();
+        pdf
+          .fillColor("#64748b")
+          .font("Helvetica")
+          .fontSize(8)
+          .text(
+            `C&SH Group Properties, LLC  •  ${headingTitle}  •  Ref: ${docData.referenceNumber}  •  ${docData.fullLegalName}`,
+            54,
+            750,
+            { width: 504, align: "center" }
+          );
+
+        pdf.end();
+      } catch (err) {
+        reject(err);
+      }
+    });
+  }
+
+  // GET /api/offer-letters (Admin only)
+  app.get("/api/offer-letters", async (req, res) => {
+    try {
+      if (!verifyDeviceAdmin(req)) {
+        return res.status(403).json({ success: false, error: "Administrator access required." });
+      }
+      const documents = await getAllOfferLettersMerged();
+      res.json({ success: true, documents });
+    } catch (err: any) {
+      console.error("[API] Error listing offer letters:", err.message);
+      res.status(500).json({ success: false, error: "Failed to load Offer Letters." });
+    }
+  });
+
+  // POST /api/offer-letters (Admin only)
+  app.post("/api/offer-letters", async (req, res) => {
+    try {
+      if (!verifyDeviceAdmin(req)) {
+        return res.status(403).json({ success: false, error: "Administrator access required." });
+      }
+      const existingList = await getAllOfferLettersMerged();
+      const existing = req.body?.id ? existingList.find((d: any) => d.id === req.body.id) : undefined;
+      const sanitized = sanitizeOfferLetterInput(req.body || {}, existing);
+
+      if (!sanitized.fullLegalName || sanitized.fullLegalName.length < 2) {
+        return res.status(400).json({ success: false, error: "Property Manager's Full Legal Name is required." });
+      }
+      if (!sanitized.payRateAmount || sanitized.payRateAmount <= 0) {
+        return res.status(400).json({ success: false, error: "A valid offered Rate of Pay greater than 0 is required." });
+      }
+
+      saveLocalOfferLetter(sanitized);
+      if (db) {
+        try {
+          await db.collection("offer_letters").doc(sanitized.id).set(sanitized, { merge: true });
+        } catch (dbErr: any) {
+          console.warn("[OfferLetters] Firestore sync warning:", dbErr.message);
+        }
+      }
+
+      res.json({ success: true, document: sanitized });
+    } catch (err: any) {
+      console.error("[API] Error saving offer letter:", err.message);
+      res.status(500).json({ success: false, error: "Failed to save Offer Letter." });
+    }
+  });
+
+  // DELETE /api/offer-letters/:id (Admin only)
+  app.delete("/api/offer-letters/:id", async (req, res) => {
+    try {
+      if (!verifyDeviceAdmin(req)) {
+        return res.status(403).json({ success: false, error: "Administrator access required." });
+      }
+      const id = String(req.params.id || "").trim();
+      if (!/^[a-zA-Z0-9_-]{3,80}$/.test(id)) {
+        return res.status(400).json({ success: false, error: "Invalid document ID." });
+      }
+      deleteLocalOfferLetter(id);
+      if (db) {
+        try {
+          await db.collection("offer_letters").doc(id).delete();
+        } catch {}
+      }
+      res.json({ success: true });
+    } catch (err: any) {
+      console.error("[API] Error deleting offer letter:", err.message);
+      res.status(500).json({ success: false, error: "Failed to delete Offer Letter." });
+    }
+  });
+
+  // POST /api/offer-letters/pdf (Admin only)
+  app.post("/api/offer-letters/pdf", async (req, res) => {
+    try {
+      if (!verifyDeviceAdmin(req)) {
+        return res.status(403).json({ success: false, error: "Administrator access required." });
+      }
+      let targetDoc: any = null;
+      if (req.body?.id && !req.body?.document) {
+        const list = await getAllOfferLettersMerged();
+        targetDoc = list.find((d: any) => d.id === req.body.id);
+      } else {
+        targetDoc = sanitizeOfferLetterInput(req.body?.document || req.body || {});
+      }
+
+      if (!targetDoc || !targetDoc.fullLegalName) {
+        return res.status(400).json({ success: false, error: "Property Manager's Full Legal Name is required to generate PDF." });
+      }
+      if (!targetDoc.payRateAmount || targetDoc.payRateAmount <= 0) {
+        return res.status(400).json({ success: false, error: "Offered Rate of Pay is required to generate PDF." });
+      }
+
+      const pdfBuffer = await createOfferLetterPDF(targetDoc);
+      const safeName = targetDoc.fullLegalName.replace(/[^a-zA-Z0-9]+/g, "-").replace(/^-|-$/g, "");
+      const prefix = targetDoc.documentType === "offer_letter" ? "Offer-Letter" : "Employment-Document";
+      const filename = `${prefix}-${safeName || "Property-Manager"}-${targetDoc.referenceNumber}.pdf`;
+
+      res.setHeader("Content-Type", "application/pdf");
+      res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+      res.send(pdfBuffer);
+    } catch (err: any) {
+      console.error("[API] Error generating Offer Letter PDF:", err.message);
+      res.status(500).json({ success: false, error: "Failed to generate Offer Letter PDF." });
+    }
+  });
+
+  // POST /api/offer-letters/send-email (Admin only)
+  app.post("/api/offer-letters/send-email", async (req, res) => {
+    try {
+      if (!verifyDeviceAdmin(req)) {
+        return res.status(403).json({ success: false, error: "Administrator access required." });
+      }
+      const recipientEmail = String(req.body?.recipientEmail || "").trim();
+      const ccEmail = String(req.body?.ccEmail || "").trim();
+      const customMessage = String(req.body?.customMessage || "").trim().slice(0, 1000);
+
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipientEmail)) {
+        return res.status(400).json({ success: false, error: "A valid recipient email address is required." });
+      }
+      if (ccEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(ccEmail)) {
+        return res.status(400).json({ success: false, error: "Invalid CC email address." });
+      }
+
+      const allDocs = await getAllOfferLettersMerged();
+      const existing = req.body?.id ? allDocs.find((d: any) => d.id === req.body.id) : undefined;
+      const targetDoc = sanitizeOfferLetterInput(req.body?.document || existing || {}, existing);
+      targetDoc.status = "issued";
+
+      if (!targetDoc.fullLegalName || !targetDoc.payRateAmount || targetDoc.payRateAmount <= 0) {
+        return res.status(400).json({
+          success: false,
+          error: "Full Legal Name and offered Rate of Pay are required before emailing.",
+        });
+      }
+
+      const pdfBuffer = await createOfferLetterPDF(targetDoc);
+      const safeName = targetDoc.fullLegalName.replace(/[^a-zA-Z0-9]+/g, "-").replace(/^-|-$/g, "");
+      const docTypeLabel = targetDoc.documentType === "offer_letter" ? "Offer Letter" : "Employment Document";
+      const prefix = targetDoc.documentType === "offer_letter" ? "Offer-Letter" : "Employment-Document";
+      const filename = `${prefix}-${safeName || "Property-Manager"}-${targetDoc.referenceNumber}.pdf`;
+      const payFormatted = formatOfferPayRateServer(targetDoc.payRateAmount, targetDoc.payRateUnit);
+
+      const subject = `C&SH Group Properties, LLC — Official ${docTypeLabel} (${targetDoc.fullLegalName})`;
+      const plainText =
+        `Dear ${targetDoc.fullLegalName},\n\n` +
+        `${customMessage ? `${customMessage}\n\n` : ""}` +
+        `Please find attached your official ${docTypeLabel} (Ref: ${targetDoc.referenceNumber}) from C&SH Group Properties, LLC.\n\n` +
+        `Full Legal Name: ${targetDoc.fullLegalName}\n` +
+        `Position: ${targetDoc.jobTitle}\n` +
+        `Offered Rate of Pay: ${payFormatted}\n` +
+        `Assigned Property: ${targetDoc.assignedPropertyName}\n` +
+        `Start Date: ${formatOfferDateServer(targetDoc.startDate)}\n\n` +
+        `Sincerely,\n${targetDoc.signatoryName}\nC&SH Group Properties, LLC\nE: ${targetDoc.signatoryEmail}\nP: ${targetDoc.signatoryPhone}`;
+
+      const emailHtml = `
+        <div style="font-family: Arial, Helvetica, sans-serif; max-width: 640px; margin: 0 auto; border: 1px solid #e2e8f0; border-radius: 14px; overflow: hidden; background: #ffffff;">
+          <div style="background: #0b192c; color: #ffffff; padding: 22px 26px; border-bottom: 4px solid #c9a86a;">
+            <div style="font-size: 11px; text-transform: uppercase; letter-spacing: 1px; color: #e2c285; font-weight: 800;">C&amp;SH Group Properties, LLC</div>
+            <h2 style="margin: 6px 0 0 0; font-size: 20px;">Official ${escapeMaintHtml(docTypeLabel)}</h2>
+            <div style="margin-top: 4px; font-size: 12px; color: #cbd5e1;">Reference: <strong>${escapeMaintHtml(targetDoc.referenceNumber)}</strong></div>
+          </div>
+          <div style="padding: 24px 26px; color: #1e293b; font-size: 13.5px; line-height: 1.6;">
+            <p style="margin-top: 0;">Dear <strong>${escapeMaintHtml(targetDoc.fullLegalName)}</strong>,</p>
+            ${customMessage ? `<p style="background: #f8fafc; border-left: 3px solid #6366f1; padding: 10px 14px; margin: 14px 0;">${escapeMaintHtml(customMessage)}</p>` : ""}
+            <p>Please find attached your official <strong>${escapeMaintHtml(docTypeLabel)} PDF</strong> issued by C&amp;SH Group Properties, LLC.</p>
+            <div style="background: #eef2ff; border: 1px solid #c7d2fe; border-radius: 10px; padding: 14px 18px; margin: 18px 0;">
+              <div style="font-size: 10px; text-transform: uppercase; font-weight: 800; color: #4338ca;">Offered Rate of Pay</div>
+              <div style="font-size: 18px; font-weight: 900; color: #1e1b4b; margin-top: 2px;">${escapeMaintHtml(payFormatted)}</div>
+              <div style="font-size: 12px; color: #334155; margin-top: 8px;">
+                <strong>Full Legal Name:</strong> ${escapeMaintHtml(targetDoc.fullLegalName)}<br/>
+                <strong>Position:</strong> ${escapeMaintHtml(targetDoc.jobTitle)} (${escapeMaintHtml(targetDoc.employmentClassification)})<br/>
+                <strong>Assigned Property:</strong> ${escapeMaintHtml(targetDoc.assignedPropertyName)}<br/>
+                <strong>Effective Start Date:</strong> ${escapeMaintHtml(formatOfferDateServer(targetDoc.startDate))}
+              </div>
+            </div>
+            <p style="margin-bottom: 0; font-size: 12.5px; color: #475569;">
+              Sincerely,<br/>
+              <strong>${escapeMaintHtml(targetDoc.signatoryName)}</strong><br/>
+              C&amp;SH Group Properties, LLC<br/>
+              E: ${escapeMaintHtml(targetDoc.signatoryEmail)} &nbsp;|&nbsp; P: ${escapeMaintHtml(targetDoc.signatoryPhone)}
+            </p>
+          </div>
+        </div>`;
+
+      let simulated = false;
+      if (process.env.SMTP_HOST) {
+        await sendSmtpEmail({
+          to: recipientEmail,
+          cc: ccEmail || undefined,
+          subject,
+          text: plainText,
+          html: emailHtml,
+          attachments: [
+            {
+              filename,
+              content: pdfBuffer,
+              contentType: "application/pdf",
+            },
+          ],
+        });
+      } else {
+        simulated = true;
+        console.warn(`[OfferLetters] SMTP_HOST not configured. Simulated email with PDF (${filename}, ${pdfBuffer.length} bytes) to ${recipientEmail}`);
+      }
+
+      const nowIso = new Date().toISOString();
+      targetDoc.lastEmailedAt = nowIso;
+      targetDoc.lastEmailedTo = recipientEmail;
+      targetDoc.updatedAt = nowIso;
+
+      saveLocalOfferLetter(targetDoc);
+      if (db) {
+        try {
+          await db.collection("offer_letters").doc(targetDoc.id).set(targetDoc, { merge: true });
+        } catch {}
+      }
+
+      res.json({
+        success: true,
+        simulated,
+        filename,
+        pdfSizeBytes: pdfBuffer.length,
+        document: targetDoc,
+        message: simulated
+          ? `${docTypeLabel} PDF (${filename}) prepared & simulated to ${recipientEmail}${ccEmail ? ` (CC: ${ccEmail})` : ""} [preview mode].`
+          : `${docTypeLabel} PDF (${filename}) emailed to ${recipientEmail}${ccEmail ? ` (CC: ${ccEmail})` : ""}.`,
+      });
+    } catch (err: any) {
+      console.error("[API] Error emailing Offer Letter:", err.message);
+      res.status(500).json({ success: false, error: "Failed to email Offer Letter PDF." });
+    }
+  });
+
   // --- VITE / STATIC / FALLBACK ---
 
   if (isProd) {
