@@ -8773,7 +8773,8 @@ async function startServer() {
 
   const sanitizeOfferLetterInput = (raw: any = {}, existing?: any) => {
     const documentType = raw.documentType === "employment_document" ? "employment_document" : "offer_letter";
-    const status = raw.status === "issued" ? "issued" : "draft";
+    const isExistingFinalized = existing?.status === "issued";
+    const status = isExistingFinalized ? "issued" : raw.status === "issued" ? "issued" : "draft";
     const validUnits = Object.keys(OFFER_PAY_UNIT_LABELS);
     const payRateUnit = validUnits.includes(raw.payRateUnit) ? raw.payRateUnit : "hourly";
     const payRateAmount = Math.round(Number(raw.payRateAmount || 0) * 100) / 100;
@@ -8785,12 +8786,25 @@ async function startServer() {
 
     const year = new Date().getFullYear();
     const defaultRef = `${documentType === "offer_letter" ? "OFFER" : "EMP"}-${year}-${Math.floor(100000 + Math.random() * 900000)}`;
-    const referenceNumber = String(raw.referenceNumber || existing?.referenceNumber || defaultRef)
-      .replace(/[^a-zA-Z0-9_-]/g, "")
-      .slice(0, 40) || defaultRef;
+    const sanitizeRefLabel = (val: any) =>
+      String(val || "")
+        .replace(/[^a-zA-Z0-9 _#./-]/g, "")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 60);
+
+    // Allow Admin to create/edit Offer Number/Name only while NOT finalized; lock once finalized ('issued')
+    const referenceNumber = isExistingFinalized
+      ? sanitizeRefLabel(existing?.referenceNumber) || defaultRef
+      : sanitizeRefLabel(raw.referenceNumber) || sanitizeRefLabel(existing?.referenceNumber) || defaultRef;
 
     const cleanDate = (v: any, fallback = "") =>
       typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v.trim()) ? v.trim() : fallback;
+
+    const companyAddress =
+      String(raw.companyAddress || existing?.companyAddress || "2844 Stonewall Tell Rd, Atlanta, GA 30331")
+        .trim()
+        .slice(0, 200) || "2844 Stonewall Tell Rd, Atlanta, GA 30331";
 
     return {
       id,
@@ -8819,6 +8833,7 @@ async function startServer() {
       signatoryName: extractLeadershipFirstLastName(raw.signatoryName) || String(raw.signatoryName || "Housing Management").trim().slice(0, 100),
       signatoryPhone: String(raw.signatoryPhone || "404-910-3194").trim().slice(0, 40),
       signatoryEmail: String(raw.signatoryEmail || "candsh@cashgroupproperties.com").trim().slice(0, 160),
+      companyAddress,
       lastEmailedAt: existing?.lastEmailedAt || null,
       lastEmailedTo: existing?.lastEmailedTo || null,
       createdAt: existing?.createdAt || nowIso,
@@ -8863,45 +8878,54 @@ async function startServer() {
         const dutyFontSize = dense ? 8.3 : 8.9;
         const sectionGap = dense ? 8 : 11;
 
-        // 1. Executive Navy Header Band (Compact 68pt + 3pt Gold Rule)
-        pdf.rect(0, 0, 612, 68).fill("#0b192c");
-        pdf.rect(0, 68, 612, 3).fill("#c9a86a");
+        // 1. Executive Navy Header Band (Compact 76pt + 3pt Gold Rule, includes Company Address)
+        const companyAddr = String(docData.companyAddress || "2844 Stonewall Tell Rd, Atlanta, GA 30331").trim();
+        const refDisplay = String(docData.referenceNumber || "OFFER-DOC").trim();
+        const refFontSize = refDisplay.length > 26 ? 8.0 : refDisplay.length > 18 ? 9.0 : 10.2;
 
-        pdf.fillColor("#ffffff").font("Helvetica-Bold").fontSize(16).text("C&SH Group Properties, LLC", LEFT, 16, { lineBreak: false });
+        pdf.rect(0, 0, 612, 76).fill("#0b192c");
+        pdf.rect(0, 76, 612, 3).fill("#c9a86a");
+
+        pdf.fillColor("#ffffff").font("Helvetica-Bold").fontSize(15.5).text("C&SH Group Properties, LLC", LEFT, 13, { width: 292, lineBreak: false });
+        pdf
+          .fillColor("#e2e8f0")
+          .font("Helvetica-Bold")
+          .fontSize(8.2)
+          .text(companyAddr, LEFT, 32, { width: 292, lineBreak: false, ellipsis: true });
         pdf
           .fillColor("#cbd5e1")
           .font("Helvetica")
-          .fontSize(8.5)
+          .fontSize(8.1)
           .text(
             `E: ${docData.signatoryEmail || "candsh@cashgroupproperties.com"}   |   P: ${docData.signatoryPhone || "404-910-3194"}`,
             LEFT,
-            37,
-            { lineBreak: false }
+            45,
+            { width: 292, lineBreak: false, ellipsis: true }
           );
         pdf
           .fillColor("#94a3b8")
           .font("Helvetica")
-          .fontSize(7.5)
-          .text("CONFIDENTIAL HUMAN RESOURCES & EMPLOYMENT RECORD", LEFT, 51, { lineBreak: false });
+          .fontSize(7.1)
+          .text("CONFIDENTIAL HUMAN RESOURCES & EMPLOYMENT RECORD", LEFT, 58, { lineBreak: false });
 
         pdf
           .fillColor("#e2c285")
           .font("Helvetica-Bold")
-          .fontSize(8)
-          .text(headingTitle, 336, 16, { width: RIGHT - 336, align: "right" });
+          .fontSize(7.8)
+          .text(headingTitle, 336, 14, { width: RIGHT - 336, align: "right", lineBreak: false });
         pdf
           .fillColor("#ffffff")
           .font("Courier-Bold")
-          .fontSize(10.5)
-          .text(docData.referenceNumber || "OFFER-DOC", 336, 29, { width: RIGHT - 336, align: "right" });
+          .fontSize(refFontSize)
+          .text(refDisplay, 336, 28, { width: RIGHT - 336, align: "right", lineBreak: false, ellipsis: true });
         pdf
           .fillColor("#cbd5e1")
           .font("Helvetica")
-          .fontSize(8.2)
-          .text(`Issued: ${docDateFormatted}`, 336, 45, { width: RIGHT - 336, align: "right" });
+          .fontSize(8.1)
+          .text(`Issued: ${docDateFormatted}`, 336, 46, { width: RIGHT - 336, align: "right", lineBreak: false });
 
         // 2. Property Manager Full Legal Name Block
-        let y = 82;
+        let y = 88;
         const contactParts = [
           docData.streetAddress,
           docData.cityStateZip,
@@ -9032,8 +9056,8 @@ async function startServer() {
         // Reserve bottom space strictly for Closing + Signature Block + Footer so NOTHING ever spills onto Page 2
         const FOOTER_RULE_Y = 754;
         const FOOTER_TEXT_Y = 761;
-        const SIG_BLOCK_HEIGHT = 66;
-        const MAX_SIG_Y = FOOTER_RULE_Y - SIG_BLOCK_HEIGHT - 10; // 678
+        const SIG_BLOCK_HEIGHT = 72;
+        const MAX_SIG_Y = FOOTER_RULE_Y - SIG_BLOCK_HEIGHT - 8; // 674
 
         // Measure closing line height in advance
         const closingLine = isOffer
@@ -9106,34 +9130,39 @@ async function startServer() {
         y = pdf.y + 12;
 
         // 8. Dual Signature & Acceptance Block (Always anchored cleanly on Page 1)
-        const sigY = Math.min(Math.max(y + 4, 650), MAX_SIG_Y);
+        const sigY = Math.min(Math.max(y + 4, 646), MAX_SIG_Y);
         const rightSigX = 324;
 
         // Left: Company Signatory
         pdf.fillColor("#64748b").font("Helvetica-Bold").fontSize(8).text("ISSUED & AUTHORIZED BY:", LEFT, sigY, { lineBreak: false });
-        pdf.strokeColor("#334155").lineWidth(0.8).moveTo(LEFT, sigY + 26).lineTo(276, sigY + 26).stroke();
+        pdf.strokeColor("#334155").lineWidth(0.8).moveTo(LEFT, sigY + 24).lineTo(276, sigY + 24).stroke();
         pdf
           .fillColor("#0f172a")
           .font("Helvetica-Bold")
-          .fontSize(9.5)
-          .text(docData.signatoryName || "Housing Management", LEFT, sigY + 31, { width: 240, lineBreak: false });
-        pdf.fillColor("#334155").font("Helvetica").fontSize(8.5).text("C&SH Group Properties, LLC", LEFT, sigY + 43, { lineBreak: false });
-        pdf.fillColor("#475569").font("Helvetica").fontSize(8).text(`Date: ${docDateFormatted}`, LEFT, sigY + 55, { lineBreak: false });
+          .fontSize(9.3)
+          .text(docData.signatoryName || "Housing Management", LEFT, sigY + 29, { width: 245, lineBreak: false });
+        pdf.fillColor("#334155").font("Helvetica").fontSize(8.2).text("C&SH Group Properties, LLC", LEFT, sigY + 40, { lineBreak: false });
+        pdf
+          .fillColor("#475569")
+          .font("Helvetica")
+          .fontSize(7.5)
+          .text(companyAddr, LEFT, sigY + 50, { width: 245, lineBreak: false, ellipsis: true });
+        pdf.fillColor("#475569").font("Helvetica").fontSize(7.8).text(`Date: ${docDateFormatted}`, LEFT, sigY + 60, { lineBreak: false });
 
         // Right: Property Manager Acceptance
         pdf.fillColor("#64748b").font("Helvetica-Bold").fontSize(8).text("ACKNOWLEDGED & ACCEPTED BY:", rightSigX, sigY, { lineBreak: false });
-        pdf.strokeColor("#334155").lineWidth(0.8).moveTo(rightSigX, sigY + 26).lineTo(RIGHT, sigY + 26).stroke();
+        pdf.strokeColor("#334155").lineWidth(0.8).moveTo(rightSigX, sigY + 24).lineTo(RIGHT, sigY + 24).stroke();
         pdf
           .fillColor("#0f172a")
           .font("Helvetica-Bold")
-          .fontSize(9.5)
-          .text(docData.fullLegalName, rightSigX, sigY + 31, { width: RIGHT - rightSigX, lineBreak: false });
+          .fontSize(9.3)
+          .text(docData.fullLegalName, rightSigX, sigY + 29, { width: RIGHT - rightSigX, lineBreak: false });
         pdf
           .fillColor("#334155")
           .font("Helvetica")
-          .fontSize(8.5)
-          .text(`Full Legal Name  |  ${docData.jobTitle}`, rightSigX, sigY + 43, { width: RIGHT - rightSigX, lineBreak: false });
-        pdf.fillColor("#475569").font("Helvetica").fontSize(8).text("Date: ________________________", rightSigX, sigY + 55, { lineBreak: false });
+          .fontSize(8.2)
+          .text(`Full Legal Name  |  ${docData.jobTitle}`, rightSigX, sigY + 40, { width: RIGHT - rightSigX, lineBreak: false });
+        pdf.fillColor("#475569").font("Helvetica").fontSize(7.8).text("Date: ________________________", rightSigX, sigY + 52, { lineBreak: false });
 
         // 9. Footer (Strictly inside bottom margin — never creates Page 2)
         pdf.strokeColor("#e2e8f0").lineWidth(0.8).moveTo(LEFT, FOOTER_RULE_Y).lineTo(RIGHT, FOOTER_RULE_Y).stroke();
@@ -9248,8 +9277,13 @@ async function startServer() {
 
       const pdfBuffer = await createOfferLetterPDF(targetDoc);
       const safeName = targetDoc.fullLegalName.replace(/[^a-zA-Z0-9]+/g, "-").replace(/^-|-$/g, "");
+      const safeRef =
+        String(targetDoc.referenceNumber || "OFFER")
+          .replace(/[^a-zA-Z0-9_-]+/g, "-")
+          .replace(/^-|-$/g, "")
+          .slice(0, 40) || "OFFER";
       const prefix = targetDoc.documentType === "offer_letter" ? "Offer-Letter" : "Employment-Document";
-      const filename = `${prefix}-${safeName || "Property-Manager"}-${targetDoc.referenceNumber}.pdf`;
+      const filename = `${prefix}-${safeName || "Property-Manager"}-${safeRef}.pdf`;
 
       res.setHeader("Content-Type", "application/pdf");
       res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
@@ -9291,9 +9325,14 @@ async function startServer() {
 
       const pdfBuffer = await createOfferLetterPDF(targetDoc);
       const safeName = targetDoc.fullLegalName.replace(/[^a-zA-Z0-9]+/g, "-").replace(/^-|-$/g, "");
+      const safeRef =
+        String(targetDoc.referenceNumber || "OFFER")
+          .replace(/[^a-zA-Z0-9_-]+/g, "-")
+          .replace(/^-|-$/g, "")
+          .slice(0, 40) || "OFFER";
       const docTypeLabel = targetDoc.documentType === "offer_letter" ? "Offer Letter" : "Employment Document";
       const prefix = targetDoc.documentType === "offer_letter" ? "Offer-Letter" : "Employment-Document";
-      const filename = `${prefix}-${safeName || "Property-Manager"}-${targetDoc.referenceNumber}.pdf`;
+      const filename = `${prefix}-${safeName || "Property-Manager"}-${safeRef}.pdf`;
       const payFormatted = formatOfferPayRateServer(targetDoc.payRateAmount, targetDoc.payRateUnit);
 
       const subject = `C&SH Group Properties, LLC — Official ${docTypeLabel} (${targetDoc.fullLegalName})`;
@@ -9306,12 +9345,13 @@ async function startServer() {
         `Offered Rate of Pay: ${payFormatted}\n` +
         `Assigned Property: ${targetDoc.assignedPropertyName}\n` +
         `Start Date: ${formatOfferDateServer(targetDoc.startDate)}\n\n` +
-        `Sincerely,\n${targetDoc.signatoryName}\nC&SH Group Properties, LLC\nE: ${targetDoc.signatoryEmail}\nP: ${targetDoc.signatoryPhone}`;
+        `Sincerely,\n${targetDoc.signatoryName}\nC&SH Group Properties, LLC\n${targetDoc.companyAddress}\nE: ${targetDoc.signatoryEmail}\nP: ${targetDoc.signatoryPhone}`;
 
       const emailHtml = `
         <div style="font-family: Arial, Helvetica, sans-serif; max-width: 640px; margin: 0 auto; border: 1px solid #e2e8f0; border-radius: 14px; overflow: hidden; background: #ffffff;">
           <div style="background: #0b192c; color: #ffffff; padding: 22px 26px; border-bottom: 4px solid #c9a86a;">
             <div style="font-size: 11px; text-transform: uppercase; letter-spacing: 1px; color: #e2c285; font-weight: 800;">C&amp;SH Group Properties, LLC</div>
+            <div style="font-size: 11.5px; color: #e2e8f0; margin-top: 2px;">${escapeMaintHtml(targetDoc.companyAddress)}</div>
             <h2 style="margin: 6px 0 0 0; font-size: 20px;">Official ${escapeMaintHtml(docTypeLabel)}</h2>
             <div style="margin-top: 4px; font-size: 12px; color: #cbd5e1;">Reference: <strong>${escapeMaintHtml(targetDoc.referenceNumber)}</strong></div>
           </div>
@@ -9333,6 +9373,7 @@ async function startServer() {
               Sincerely,<br/>
               <strong>${escapeMaintHtml(targetDoc.signatoryName)}</strong><br/>
               C&amp;SH Group Properties, LLC<br/>
+              ${escapeMaintHtml(targetDoc.companyAddress)}<br/>
               E: ${escapeMaintHtml(targetDoc.signatoryEmail)} &nbsp;|&nbsp; P: ${escapeMaintHtml(targetDoc.signatoryPhone)}
             </p>
           </div>

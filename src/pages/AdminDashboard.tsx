@@ -5775,6 +5775,7 @@ C.&S.H. Group Properties, LLC
             pmName={pmName}
             defaultLeadershipPhone={contactUsPhone}
             defaultLeadershipEmail={contactUsEmail}
+            defaultCompanyAddress={contactUsAddress}
           />
 
           <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm mt-8">

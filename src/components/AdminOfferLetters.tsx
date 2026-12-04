@@ -20,7 +20,9 @@ import {
   Search,
   RefreshCw,
   ShieldCheck,
-  Send
+  Send,
+  Lock,
+  MapPin
 } from 'lucide-react';
 import { Property, PropertyManager } from '../types';
 import { KNOWN_PROPERTY_PROFILES } from '../data/propertyLocations';
@@ -63,6 +65,7 @@ export interface PropertyManagerOfferDoc {
   signatoryName: string;
   signatoryPhone: string;
   signatoryEmail: string;
+  companyAddress: string;
   lastEmailedAt?: string | null;
   lastEmailedTo?: string | null;
   createdAt?: string;
@@ -77,7 +80,10 @@ interface AdminOfferLettersProps {
   pmName?: string;
   defaultLeadershipPhone?: string;
   defaultLeadershipEmail?: string;
+  defaultCompanyAddress?: string;
 }
+
+const DEFAULT_COMPANY_ADDRESS = '2844 Stonewall Tell Rd, Atlanta, GA 30331';
 
 const LEADERSHIP_ROLE_WORDS = new Set([
   'ceo', 'pm', 'cfo', 'coo', 'cto', 'vp', 'svp', 'evp', 'avp',
@@ -211,6 +217,7 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
   pmName,
   defaultLeadershipPhone,
   defaultLeadershipEmail,
+  defaultCompanyAddress,
 }) => {
   const [subTab, setSubTab] = useState<'studio' | 'directory'>('studio');
   const [documents, setDocuments] = useState<PropertyManagerOfferDoc[]>([]);
@@ -252,6 +259,11 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
     return cleanCeo || cleanPm || cleanUser || 'Management Leadership';
   }, [ceoName, pmName, currentUser?.displayName]);
 
+  const resolvedDefaultCompanyAddress = useMemo(
+    () => (defaultCompanyAddress || '').trim() || DEFAULT_COMPANY_ADDRESS,
+    [defaultCompanyAddress]
+  );
+
   const [signatoryName, setSignatoryName] = useState<string>(defaultSignatory);
   const [signatoryPhone, setSignatoryPhone] = useState<string>(() =>
     formatPhoneDisplay(defaultLeadershipPhone, '404-910-3194')
@@ -259,12 +271,21 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
   const [signatoryEmail, setSignatoryEmail] = useState<string>(
     defaultLeadershipEmail || 'candsh@cashgroupproperties.com'
   );
+  const [companyAddress, setCompanyAddress] = useState<string>(resolvedDefaultCompanyAddress);
+
+  const isFinalized = status === 'issued';
 
   useEffect(() => {
     if (!editingId && defaultSignatory && signatoryName === 'Management Leadership') {
       setSignatoryName(defaultSignatory);
     }
   }, [defaultSignatory, editingId, signatoryName]);
+
+  useEffect(() => {
+    if (!editingId && defaultCompanyAddress?.trim() && companyAddress === DEFAULT_COMPANY_ADDRESS) {
+      setCompanyAddress(defaultCompanyAddress.trim());
+    }
+  }, [defaultCompanyAddress, editingId, companyAddress]);
 
   // Action states
   const [saving, setSaving] = useState<boolean>(false);
@@ -334,7 +355,7 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
 
   const handleDocumentTypeChange = (nextType: OfferDocumentType) => {
     setDocumentType(nextType);
-    if (!editingId) {
+    if (!editingId && !isFinalized && /^(OFFER|EMP)-\d{4}-\d{6}$/.test(referenceNumber.trim())) {
       setReferenceNumber(generateReferenceNumber(nextType));
     }
   };
@@ -366,6 +387,7 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
     setSignatoryName(defaultSignatory);
     setSignatoryPhone(formatPhoneDisplay(defaultLeadershipPhone, '404-910-3194'));
     setSignatoryEmail(defaultLeadershipEmail || 'candsh@cashgroupproperties.com');
+    setCompanyAddress(resolvedDefaultCompanyAddress);
     setFeedback(null);
   };
 
@@ -396,6 +418,7 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
     setSignatoryName(doc.signatoryName || defaultSignatory);
     setSignatoryPhone(doc.signatoryPhone || formatPhoneDisplay(defaultLeadershipPhone, '404-910-3194'));
     setSignatoryEmail(doc.signatoryEmail || defaultLeadershipEmail || 'candsh@cashgroupproperties.com');
+    setCompanyAddress((doc.companyAddress || '').trim() || resolvedDefaultCompanyAddress);
     setSubTab('studio');
     setFeedback(null);
   };
@@ -429,6 +452,7 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
       signatoryName: extractFirstLastName(signatoryName) || signatoryName.trim(),
       signatoryPhone: formatPhoneDisplay(signatoryPhone, '404-910-3194'),
       signatoryEmail: signatoryEmail.trim() || 'candsh@cashgroupproperties.com',
+      companyAddress: companyAddress.trim() || resolvedDefaultCompanyAddress,
     };
   };
 
@@ -509,8 +533,12 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       const safeName = target.fullLegalName.replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '');
+      const safeRef = (target.referenceNumber || 'OFFER')
+        .replace(/[^a-zA-Z0-9_-]+/g, '-')
+        .replace(/^-|-$/g, '')
+        .slice(0, 40) || 'OFFER';
       const prefix = target.documentType === 'offer_letter' ? 'Offer-Letter' : 'Employment-Document';
-      const filename = `${prefix}-${safeName || 'Property-Manager'}-${target.referenceNumber}.pdf`;
+      const filename = `${prefix}-${safeName || 'Property-Manager'}-${safeRef}.pdf`;
       const a = document.createElement('a');
       a.href = url;
       a.download = filename;
@@ -588,13 +616,14 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
       align-items: flex-start;
       font-family: Arial, sans-serif;
     }
-    .brand { font-size: 15pt; font-weight: 800; letter-spacing: 0.2px; }
-    .sub { font-size: 8pt; color: #cbd5e1; margin-top: 2px; }
-    .sub-conf { font-size: 7pt; color: #94a3b8; margin-top: 2px; letter-spacing: 0.5px; }
-    .badge { text-align: right; }
-    .badge-title { font-size: 7.8pt; font-weight: 800; color: #e2c285; letter-spacing: 0.8px; }
-    .badge-ref { font-size: 10pt; font-weight: 700; font-family: monospace; margin-top: 2px; }
-    .badge-date { font-size: 7.8pt; color: #cbd5e1; margin-top: 2px; }
+    .brand { font-size: 14.5pt; font-weight: 800; letter-spacing: 0.2px; }
+    .sub-addr { font-size: 8.2pt; color: #e2e8f0; margin-top: 2px; font-weight: 600; }
+    .sub { font-size: 7.8pt; color: #cbd5e1; margin-top: 2px; }
+    .sub-conf { font-size: 6.8pt; color: #94a3b8; margin-top: 2px; letter-spacing: 0.5px; }
+    .badge { text-align: right; max-width: 44%; }
+    .badge-title { font-size: 7.6pt; font-weight: 800; color: #e2c285; letter-spacing: 0.8px; }
+    .badge-ref { font-size: 9.2pt; font-weight: 700; font-family: monospace; margin-top: 2px; word-break: break-word; }
+    .badge-date { font-size: 7.6pt; color: #cbd5e1; margin-top: 2px; }
     .section { margin-top: 10px; }
     .section p { margin: 0 0 6px 0; }
     .legal-box {
@@ -655,6 +684,7 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
       <div class="header">
         <div>
           <div class="brand">C&amp;SH Group Properties, LLC</div>
+          ${target.companyAddress ? `<div class="sub-addr">${escapeHtmlClient(target.companyAddress)}</div>` : ''}
           <div class="sub">E: ${escapeHtmlClient(target.signatoryEmail)} &nbsp;|&nbsp; P: ${escapeHtmlClient(target.signatoryPhone)}</div>
           <div class="sub-conf">CONFIDENTIAL HUMAN RESOURCES &amp; EMPLOYMENT RECORD</div>
         </div>
@@ -730,6 +760,7 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
             <div class="sig-line"></div>
             <div><strong>${escapeHtmlClient(target.signatoryName || 'Housing Management')}</strong></div>
             <div>C&amp;SH Group Properties, LLC</div>
+            ${target.companyAddress ? `<div style="font-size: 7.5pt; color: #475569;">${escapeHtmlClient(target.companyAddress)}</div>` : ''}
             <div>Date: ${escapeHtmlClient(formatReadableDate(target.documentDate))}</div>
           </td>
           <td>
@@ -1012,6 +1043,64 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
                       Employment &amp; compensation verification / agreement
                     </p>
                   </button>
+                </div>
+
+                {/* Editable Offer Number / Name (Unlocked until Finalized) */}
+                <div className="mt-3.5 pt-3.5 border-t border-slate-200/80">
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <label className="text-[11px] font-extrabold text-slate-700">
+                      {documentType === 'offer_letter'
+                        ? 'Offer Number / Name'
+                        : 'Document Number / Name'}
+                    </label>
+                    {isFinalized ? (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200 text-[10px] font-bold">
+                        <Lock size={10} /> Finalized — Locked
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-bold">
+                        Draft — Editable
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={referenceNumber}
+                      onChange={(e) => {
+                        if (!isFinalized) setReferenceNumber(e.target.value);
+                      }}
+                      disabled={isFinalized}
+                      readOnly={isFinalized}
+                      maxLength={60}
+                      placeholder={
+                        documentType === 'offer_letter'
+                          ? 'e.g., OFFER-2026-STONEWALL-01 or Senior PM Offer'
+                          : 'e.g., EMP-2026-PORTFOLIO-01 or Lead PM Agreement'
+                      }
+                      className={cn(
+                        'flex-1 px-3 py-2 rounded-xl border text-xs font-mono font-bold focus:outline-none',
+                        isFinalized
+                          ? 'bg-slate-100 border-slate-200 text-slate-500 cursor-not-allowed'
+                          : 'bg-white border-slate-300 text-slate-900 focus:ring-2 focus:ring-indigo-500'
+                      )}
+                    />
+                    {!isFinalized && (
+                      <button
+                        type="button"
+                        onClick={() => setReferenceNumber(generateReferenceNumber(documentType))}
+                        title="Generate a fresh automatic number"
+                        className="px-2.5 py-2 rounded-xl bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-[11px] font-bold flex items-center gap-1 shrink-0 cursor-pointer"
+                      >
+                        <RefreshCw size={12} /> Auto
+                      </button>
+                    )}
+                  </div>
+                  <p className="text-[10px] text-slate-500 mt-1">
+                    {isFinalized
+                      ? 'This document has been finalized. Its Offer Number / Name is locked for audit integrity.'
+                      : 'Customize the Offer Number or Name before finalizing. Once finalized & issued, it locks automatically.'}
+                  </p>
                 </div>
               </div>
 
@@ -1308,35 +1397,50 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
                   />
                 </div>
 
-                {/* Issuing Signatory */}
-                <div className="pt-2 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-3 gap-3">
+                {/* Issuing Signatory & Company Address */}
+                <div className="pt-2 border-t border-slate-100 space-y-3">
                   <div>
-                    <label className="block text-[11px] font-bold text-slate-600 mb-1">Authorized Signatory</label>
+                    <label className="flex items-center gap-1 text-[11px] font-bold text-slate-600 mb-1">
+                      <MapPin size={12} className="text-indigo-600" /> Company Address (Printed on Letterhead)
+                    </label>
                     <input
                       type="text"
-                      value={signatoryName}
-                      onChange={(e) => setSignatoryName(e.target.value)}
-                      placeholder="First Last"
-                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                      value={companyAddress}
+                      onChange={(e) => setCompanyAddress(e.target.value)}
+                      placeholder="2844 Stonewall Tell Rd, Atlanta, GA 30331"
+                      maxLength={200}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                     />
                   </div>
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-600 mb-1">Company Phone</label>
-                    <input
-                      type="text"
-                      value={signatoryPhone}
-                      onChange={(e) => setSignatoryPhone(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-600 mb-1">Company Email</label>
-                    <input
-                      type="email"
-                      value={signatoryEmail}
-                      onChange={(e) => setSignatoryEmail(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                    />
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-600 mb-1">Authorized Signatory</label>
+                      <input
+                        type="text"
+                        value={signatoryName}
+                        onChange={(e) => setSignatoryName(e.target.value)}
+                        placeholder="First Last"
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-600 mb-1">Company Phone</label>
+                      <input
+                        type="text"
+                        value={signatoryPhone}
+                        onChange={(e) => setSignatoryPhone(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-600 mb-1">Company Email</label>
+                      <input
+                        type="email"
+                        value={signatoryEmail}
+                        onChange={(e) => setSignatoryEmail(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                      />
+                    </div>
                   </div>
                 </div>
               </div>
@@ -1347,15 +1451,17 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
               {/* Action Toolbar */}
               <div className="p-3.5 rounded-2xl bg-slate-100 border border-slate-200 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => handleSave('draft')}
-                    disabled={saving}
-                    className="px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                  >
-                    {saving ? <Loader2 size={13} className="animate-spin" /> : <Save size={13} />}
-                    Save Draft
-                  </button>
+                  {!isFinalized && (
+                    <button
+                      type="button"
+                      onClick={() => handleSave('draft')}
+                      disabled={saving}
+                      className="px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    >
+                      {saving ? <Loader2 size={13} className="animate-spin" /> : <Save size={13} />}
+                      Save Draft
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => handleSave('issued')}
@@ -1363,7 +1469,7 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
                     className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-50"
                   >
                     <CheckCircle2 size={13} />
-                    Finalize &amp; Issue
+                    {isFinalized ? 'Save Finalized Changes' : 'Finalize & Issue'}
                   </button>
                 </div>
 
@@ -1401,18 +1507,25 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
                 <div className="bg-[#0b192c] text-white px-6 py-5 border-b-4 border-[#c9a86a] flex flex-col sm:flex-row sm:items-start justify-between gap-3">
                   <div>
                     <h3 className="text-lg font-extrabold tracking-tight">C&amp;SH Group Properties, LLC</h3>
+                    {(companyAddress.trim() || resolvedDefaultCompanyAddress) && (
+                      <p className="text-[11px] text-slate-200 font-semibold mt-0.5">
+                        {companyAddress.trim() || resolvedDefaultCompanyAddress}
+                      </p>
+                    )}
                     <p className="text-[11px] text-slate-300 mt-0.5">
                       E: {signatoryEmail || 'candsh@cashgroupproperties.com'} &nbsp;|&nbsp; P:{' '}
                       {formatPhoneDisplay(signatoryPhone, '404-910-3194')}
                     </p>
                   </div>
-                  <div className="sm:text-right">
+                  <div className="sm:text-right sm:max-w-[46%]">
                     <span className="text-[10px] font-black uppercase tracking-widest text-[#e2c285] block">
                       {documentType === 'offer_letter'
                         ? 'OFFICIAL OFFER OF EMPLOYMENT'
                         : 'OFFICIAL EMPLOYMENT DOCUMENT'}
                     </span>
-                    <span className="font-mono text-xs font-bold text-white block mt-0.5">{referenceNumber}</span>
+                    <span className="font-mono text-xs font-bold text-white block mt-0.5 break-words">
+                      {referenceNumber.trim() || '—'}
+                    </span>
                     <span className="text-[10px] text-slate-300 block">{formatReadableDate(documentDate)}</span>
                   </div>
                 </div>
@@ -1539,6 +1652,11 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
                         {extractFirstLastName(signatoryName) || signatoryName || 'Housing Management'}
                       </p>
                       <p className="text-slate-600">C&amp;SH Group Properties, LLC</p>
+                      {(companyAddress.trim() || resolvedDefaultCompanyAddress) && (
+                        <p className="text-[10px] text-slate-500">
+                          {companyAddress.trim() || resolvedDefaultCompanyAddress}
+                        </p>
+                      )}
                       <p className="text-slate-500">Date: {formatReadableDate(documentDate)}</p>
                     </div>
                     <div>
