@@ -544,130 +544,208 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
       .map((l) => l.replace(/^[•\-*\s]+/, '').trim())
       .filter(Boolean);
 
+    const contactParts = [
+      target.streetAddress,
+      target.cityStateZip,
+      target.managerEmail ? `Email: ${target.managerEmail}` : '',
+      target.managerPhone ? `Phone: ${target.managerPhone}` : '',
+    ].filter(Boolean);
+
     const printHtml = `<!DOCTYPE html>
 <html>
 <head>
   <meta charset="utf-8" />
   <title>${escapeHtmlClient(docHeading)} - ${escapeHtmlClient(target.fullLegalName)}</title>
   <style>
-    @page { size: letter; margin: 0.6in; }
-    body { font-family: 'Georgia', serif; color: #0f172a; margin: 0; padding: 0; line-height: 1.5; font-size: 11pt; }
-    .header { background: #0f172a; color: #ffffff; padding: 20px 24px; border-bottom: 4px solid #c9a86a; display: flex; justify-content: space-between; align-items: flex-start; font-family: Arial, sans-serif; }
-    .brand { font-size: 18pt; font-weight: 800; letter-spacing: 0.3px; }
-    .sub { font-size: 8.5pt; color: #cbd5e1; margin-top: 4px; }
+    @page { size: letter portrait; margin: 0.35in 0.45in; }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      font-family: 'Georgia', serif;
+      color: #0f172a;
+      line-height: 1.35;
+      font-size: 9.5pt;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+    .page-sheet {
+      width: 100%;
+      min-height: 10.2in;
+      max-height: 10.25in;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      overflow: hidden;
+    }
+    .header {
+      background: #0b192c;
+      color: #ffffff;
+      padding: 12px 18px;
+      border-bottom: 3px solid #c9a86a;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      font-family: Arial, sans-serif;
+    }
+    .brand { font-size: 15pt; font-weight: 800; letter-spacing: 0.2px; }
+    .sub { font-size: 8pt; color: #cbd5e1; margin-top: 2px; }
+    .sub-conf { font-size: 7pt; color: #94a3b8; margin-top: 2px; letter-spacing: 0.5px; }
     .badge { text-align: right; }
-    .badge-title { font-size: 9pt; font-weight: 800; color: #e2c285; letter-spacing: 1px; }
-    .badge-ref { font-size: 11pt; font-weight: 700; font-family: monospace; margin-top: 4px; }
-    .badge-date { font-size: 8.5pt; color: #cbd5e1; margin-top: 2px; }
-    .section { margin-top: 18px; }
-    .legal-box { background: #f8fafc; border: 1px solid #cbd5e1; border-left: 4px solid #0f172a; padding: 12px 16px; font-family: Arial, sans-serif; }
-    .legal-label { font-size: 8pt; font-weight: 800; text-transform: uppercase; letter-spacing: 0.8px; color: #64748b; }
-    .legal-name { font-size: 14pt; font-weight: 800; color: #0f172a; margin-top: 2px; }
-    .legal-meta { font-size: 9pt; color: #334155; margin-top: 4px; }
-    .comp-box { background: #eef2ff; border: 1.5px solid #c7d2fe; border-radius: 6px; padding: 14px 18px; margin-top: 16px; font-family: Arial, sans-serif; }
-    .comp-title { font-size: 9pt; font-weight: 800; text-transform: uppercase; letter-spacing: 0.8px; color: #312e81; margin-bottom: 6px; }
-    .comp-rate { font-size: 15pt; font-weight: 900; color: #1e1b4b; }
-    .comp-grid { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 9.5pt; }
-    .comp-grid td { padding: 3px 0; }
-    .comp-grid td.lbl { color: #475569; width: 38%; }
-    .comp-grid td.val { font-weight: 700; color: #0f172a; }
-    ul { margin: 8px 0 0 18px; padding: 0; }
-    li { margin-bottom: 4px; font-size: 10pt; }
-    .sig-table { width: 100%; border-collapse: collapse; margin-top: 28px; font-family: Arial, sans-serif; font-size: 9.5pt; }
+    .badge-title { font-size: 7.8pt; font-weight: 800; color: #e2c285; letter-spacing: 0.8px; }
+    .badge-ref { font-size: 10pt; font-weight: 700; font-family: monospace; margin-top: 2px; }
+    .badge-date { font-size: 7.8pt; color: #cbd5e1; margin-top: 2px; }
+    .section { margin-top: 10px; }
+    .section p { margin: 0 0 6px 0; }
+    .legal-box {
+      background: #f8fafc;
+      border: 1px solid #cbd5e1;
+      border-left: 4px solid #0b192c;
+      padding: 8px 12px;
+      font-family: Arial, sans-serif;
+    }
+    .legal-label { font-size: 7pt; font-weight: 800; text-transform: uppercase; letter-spacing: 0.7px; color: #64748b; }
+    .legal-name { font-size: 12.5pt; font-weight: 800; color: #0f172a; margin-top: 1px; }
+    .legal-meta { font-size: 8pt; color: #475569; margin-top: 2px; }
+    .comp-box {
+      background: #eef2ff;
+      border: 1px solid #c7d2fe;
+      border-radius: 5px;
+      overflow: hidden;
+      margin-top: 10px;
+      font-family: Arial, sans-serif;
+    }
+    .comp-banner { background: #1e1b4b; color: #ffffff; padding: 8px 14px; }
+    .comp-title { font-size: 7pt; font-weight: 800; text-transform: uppercase; letter-spacing: 0.7px; color: #c7d2fe; }
+    .comp-rate { font-size: 13pt; font-weight: 900; color: #ffffff; margin-top: 1px; }
+    .comp-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 4px 16px;
+      padding: 9px 14px;
+      font-size: 8.3pt;
+    }
+    .comp-item { display: flex; gap: 6px; }
+    .comp-item.full { grid-column: 1 / -1; }
+    .comp-lbl { color: #475569; font-weight: 700; white-space: nowrap; }
+    .comp-val { color: #0f172a; font-weight: 600; }
+    .duties-title { font-family: Arial, sans-serif; font-size: 8.8pt; font-weight: 800; color: #0f172a; margin-bottom: 3px; }
+    ul { margin: 3px 0 0 16px; padding: 0; }
+    li { margin-bottom: 2.5px; font-size: 8.5pt; font-family: Arial, sans-serif; color: #1e293b; }
+    .closing { margin-top: 10px; font-size: 9pt; color: #334155; }
+    .sig-wrap { margin-top: 14px; page-break-inside: avoid; }
+    .sig-table { width: 100%; border-collapse: collapse; font-family: Arial, sans-serif; font-size: 8.3pt; }
     .sig-table td { width: 48%; vertical-align: top; padding-right: 16px; }
-    .sig-line { border-bottom: 1px solid #334155; height: 28px; margin-bottom: 4px; }
+    .sig-hdr { font-size: 7.5pt; font-weight: 800; color: #64748b; text-transform: uppercase; }
+    .sig-line { border-bottom: 1px solid #334155; height: 22px; margin-bottom: 4px; }
+    .footer {
+      margin-top: 10px;
+      padding-top: 6px;
+      border-top: 1px solid #e2e8f0;
+      font-family: Arial, sans-serif;
+      font-size: 7.2pt;
+      color: #64748b;
+      text-align: center;
+    }
   </style>
 </head>
 <body>
-  <div class="header">
+  <div class="page-sheet">
     <div>
-      <div class="brand">C&amp;SH Group Properties, LLC</div>
-      <div class="sub">E: ${escapeHtmlClient(target.signatoryEmail)} &nbsp;|&nbsp; P: ${escapeHtmlClient(target.signatoryPhone)}</div>
-    </div>
-    <div class="badge">
-      <div class="badge-title">${escapeHtmlClient(docHeading)}</div>
-      <div class="badge-ref">${escapeHtmlClient(target.referenceNumber)}</div>
-      <div class="badge-date">${escapeHtmlClient(formatReadableDate(target.documentDate))}</div>
-    </div>
-  </div>
+      <div class="header">
+        <div>
+          <div class="brand">C&amp;SH Group Properties, LLC</div>
+          <div class="sub">E: ${escapeHtmlClient(target.signatoryEmail)} &nbsp;|&nbsp; P: ${escapeHtmlClient(target.signatoryPhone)}</div>
+          <div class="sub-conf">CONFIDENTIAL HUMAN RESOURCES &amp; EMPLOYMENT RECORD</div>
+        </div>
+        <div class="badge">
+          <div class="badge-title">${escapeHtmlClient(docHeading)}</div>
+          <div class="badge-ref">${escapeHtmlClient(target.referenceNumber)}</div>
+          <div class="badge-date">Issued: ${escapeHtmlClient(formatReadableDate(target.documentDate))}</div>
+        </div>
+      </div>
 
-  <div class="section legal-box">
-    <div class="legal-label">Property Manager — Full Legal Name</div>
-    <div class="legal-name">${escapeHtmlClient(target.fullLegalName)}</div>
-    <div class="legal-meta">
-      ${target.streetAddress ? `${escapeHtmlClient(target.streetAddress)} &bull; ` : ''}
-      ${target.cityStateZip ? `${escapeHtmlClient(target.cityStateZip)} &bull; ` : ''}
-      ${target.managerEmail ? `Email: ${escapeHtmlClient(target.managerEmail)}` : ''}
-      ${target.managerPhone ? ` &nbsp;|&nbsp; Phone: ${escapeHtmlClient(target.managerPhone)}` : ''}
-    </div>
-  </div>
+      <div class="section legal-box">
+        <div class="legal-label">Property Manager — Full Legal Name</div>
+        <div class="legal-name">${escapeHtmlClient(target.fullLegalName)}</div>
+        ${contactParts.length > 0 ? `<div class="legal-meta">${escapeHtmlClient(contactParts.join('  •  '))}</div>` : ''}
+      </div>
 
-  <div class="section">
-    <p>Dear <strong>${escapeHtmlClient(target.fullLegalName)}</strong>,</p>
-    <p>
+      <div class="section">
+        <p>Dear <strong>${escapeHtmlClient(target.fullLegalName)}</strong>,</p>
+        <p>
+          ${
+            isOffer
+              ? `C&amp;SH Group Properties, LLC is pleased to extend this formal Offer of Employment to <strong>${escapeHtmlClient(target.fullLegalName)}</strong> for the position of <strong>${escapeHtmlClient(target.jobTitle)}</strong>, assigned to <strong>${escapeHtmlClient(target.assignedPropertyName)}</strong>, commencing on <strong>${escapeHtmlClient(formatReadableDate(target.startDate))}</strong>. Below are the official terms of your appointment and offered rate of pay.`
+              : `This official Employment Document confirms the appointment, engagement terms, and compensation offered by C&amp;SH Group Properties, LLC to <strong>${escapeHtmlClient(target.fullLegalName)}</strong> in the role of <strong>${escapeHtmlClient(target.jobTitle)}</strong>, assigned to <strong>${escapeHtmlClient(target.assignedPropertyName)}</strong>, effective <strong>${escapeHtmlClient(formatReadableDate(target.startDate))}</strong>.`
+          }
+        </p>
+      </div>
+
+      <div class="comp-box">
+        <div class="comp-banner">
+          <div class="comp-title">Offered Rate of Pay &amp; Compensation Terms</div>
+          <div class="comp-rate">${escapeHtmlClient(payFormatted)}</div>
+        </div>
+        <div class="comp-grid">
+          <div class="comp-item"><span class="comp-lbl">Full Legal Name:</span><span class="comp-val">${escapeHtmlClient(target.fullLegalName)}</span></div>
+          <div class="comp-item"><span class="comp-lbl">Classification:</span><span class="comp-val">${escapeHtmlClient(target.employmentClassification)}</span></div>
+          <div class="comp-item"><span class="comp-lbl">Position / Title:</span><span class="comp-val">${escapeHtmlClient(target.jobTitle)}</span></div>
+          <div class="comp-item"><span class="comp-lbl">Pay Schedule:</span><span class="comp-val">${escapeHtmlClient(target.paySchedule)}</span></div>
+          <div class="comp-item"><span class="comp-lbl">Assigned Property:</span><span class="comp-val">${escapeHtmlClient(target.assignedPropertyName)}</span></div>
+          <div class="comp-item"><span class="comp-lbl">Effective Start Date:</span><span class="comp-val">${escapeHtmlClient(formatReadableDate(target.startDate))}</span></div>
+          ${target.workSchedule ? `<div class="comp-item full"><span class="comp-lbl">Work Schedule:</span><span class="comp-val">${escapeHtmlClient(target.workSchedule)}</span></div>` : ''}
+          ${target.bonusAndBenefits ? `<div class="comp-item full"><span class="comp-lbl">Bonus &amp; Benefits:</span><span class="comp-val">${escapeHtmlClient(target.bonusAndBenefits)}</span></div>` : ''}
+        </div>
+      </div>
+
       ${
-        isOffer
-          ? `C&amp;SH Group Properties, LLC is pleased to extend this formal Offer of Employment to <strong>${escapeHtmlClient(target.fullLegalName)}</strong> for the position of <strong>${escapeHtmlClient(target.jobTitle)}</strong>, assigned to <strong>${escapeHtmlClient(target.assignedPropertyName)}</strong>, commencing on <strong>${escapeHtmlClient(formatReadableDate(target.startDate))}</strong>.`
-          : `This official Employment Document confirms the appointment, engagement terms, and compensation offered by C&amp;SH Group Properties, LLC to <strong>${escapeHtmlClient(target.fullLegalName)}</strong> in the role of <strong>${escapeHtmlClient(target.jobTitle)}</strong>, assigned to <strong>${escapeHtmlClient(target.assignedPropertyName)}</strong>, effective <strong>${escapeHtmlClient(formatReadableDate(target.startDate))}</strong>.`
+        dutiesList.length > 0
+          ? `<div class="section"><div class="duties-title">Core Property Management Responsibilities</div><ul>${dutiesList
+              .map((d) => `<li>${escapeHtmlClient(d)}</li>`)
+              .join('')}</ul></div>`
+          : ''
       }
-    </p>
+
+      ${
+        target.additionalTerms
+          ? `<div class="section"><div class="duties-title">Additional Terms &amp; Special Provisions</div><p style="font-size: 8.5pt;">${escapeHtmlClient(target.additionalTerms)}</p></div>`
+          : ''
+      }
+
+      <div class="closing">
+        ${
+          isOffer && target.expirationDate
+            ? `Please review and confirm your acceptance of this offer on or before <strong>${escapeHtmlClient(formatReadableDate(target.expirationDate))}</strong>. `
+            : ''
+        }This document serves as an official compensation and engagement record issued by C&amp;SH Group Properties, LLC.
+      </div>
+    </div>
+
+    <div class="sig-wrap">
+      <table class="sig-table">
+        <tr>
+          <td>
+            <div class="sig-hdr">Issued &amp; Authorized By:</div>
+            <div class="sig-line"></div>
+            <div><strong>${escapeHtmlClient(target.signatoryName || 'Housing Management')}</strong></div>
+            <div>C&amp;SH Group Properties, LLC</div>
+            <div>Date: ${escapeHtmlClient(formatReadableDate(target.documentDate))}</div>
+          </td>
+          <td>
+            <div class="sig-hdr">Acknowledged &amp; Accepted By:</div>
+            <div class="sig-line"></div>
+            <div><strong>${escapeHtmlClient(target.fullLegalName)}</strong></div>
+            <div>Full Legal Name &nbsp;|&nbsp; ${escapeHtmlClient(target.jobTitle)}</div>
+            <div>Date: __________________________</div>
+          </td>
+        </tr>
+      </table>
+      <div class="footer">
+        C&amp;SH Group Properties, LLC &nbsp;&bull;&nbsp; ${escapeHtmlClient(docHeading)} &nbsp;&bull;&nbsp; Ref: ${escapeHtmlClient(target.referenceNumber)} &nbsp;&bull;&nbsp; ${escapeHtmlClient(target.fullLegalName)}
+      </div>
+    </div>
   </div>
-
-  <div class="comp-box">
-    <div class="comp-title">Offered Rate of Pay &amp; Compensation Summary</div>
-    <div class="comp-rate">${escapeHtmlClient(payFormatted)}</div>
-    <table class="comp-grid">
-      <tr><td class="lbl">Full Legal Name:</td><td class="val">${escapeHtmlClient(target.fullLegalName)}</td></tr>
-      <tr><td class="lbl">Position / Title:</td><td class="val">${escapeHtmlClient(target.jobTitle)}</td></tr>
-      <tr><td class="lbl">Classification:</td><td class="val">${escapeHtmlClient(target.employmentClassification)}</td></tr>
-      <tr><td class="lbl">Assigned Property:</td><td class="val">${escapeHtmlClient(target.assignedPropertyName)}</td></tr>
-      <tr><td class="lbl">Pay Schedule:</td><td class="val">${escapeHtmlClient(target.paySchedule)}</td></tr>
-      <tr><td class="lbl">Effective Start Date:</td><td class="val">${escapeHtmlClient(formatReadableDate(target.startDate))}</td></tr>
-      ${target.workSchedule ? `<tr><td class="lbl">Schedule / Coverage:</td><td class="val">${escapeHtmlClient(target.workSchedule)}</td></tr>` : ''}
-      ${target.bonusAndBenefits ? `<tr><td class="lbl">Bonus &amp; Benefits:</td><td class="val">${escapeHtmlClient(target.bonusAndBenefits)}</td></tr>` : ''}
-    </table>
-  </div>
-
-  ${
-    dutiesList.length > 0
-      ? `<div class="section"><strong>Core Property Management Responsibilities:</strong><ul>${dutiesList
-          .map((d) => `<li>${escapeHtmlClient(d)}</li>`)
-          .join('')}</ul></div>`
-      : ''
-  }
-
-  ${
-    target.additionalTerms
-      ? `<div class="section"><strong>Additional Terms &amp; Provisions:</strong><p style="margin-top:4px;">${escapeHtmlClient(target.additionalTerms)}</p></div>`
-      : ''
-  }
-
-  <div class="section" style="font-size: 9.5pt; color: #334155;">
-    ${
-      isOffer && target.expirationDate
-        ? `Please review and confirm your acceptance of this offer on or before <strong>${escapeHtmlClient(formatReadableDate(target.expirationDate))}</strong>. `
-        : ''
-    }This document serves as an official compensation and engagement record issued by C&amp;SH Group Properties, LLC.
-  </div>
-
-  <table class="sig-table">
-    <tr>
-      <td>
-        <strong>Issued &amp; Authorized By:</strong>
-        <div class="sig-line"></div>
-        <div><strong>${escapeHtmlClient(target.signatoryName || 'Housing Management')}</strong></div>
-        <div>C&amp;SH Group Properties, LLC</div>
-        <div>Date: ${escapeHtmlClient(formatReadableDate(target.documentDate))}</div>
-      </td>
-      <td>
-        <strong>Acknowledged &amp; Accepted By:</strong>
-        <div class="sig-line"></div>
-        <div><strong>${escapeHtmlClient(target.fullLegalName)}</strong> (Full Legal Name)</div>
-        <div>${escapeHtmlClient(target.jobTitle)}</div>
-        <div>Date: __________________________</div>
-      </td>
-    </tr>
-  </table>
 </body>
 </html>`;
 

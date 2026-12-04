@@ -8836,87 +8836,113 @@ async function startServer() {
         const startDateFormatted = formatOfferDateServer(docData.startDate);
         const expDateFormatted = docData.expirationDate ? formatOfferDateServer(docData.expirationDate) : "";
 
-        const pdf = new PDFDocument({ margin: 54, size: "LETTER" });
+        // 1-Page Executive Margins: 0.5in left/right (36pt), compact top/bottom so all sections & footer fit on strictly 1 Letter page (612 x 792pt)
+        const LEFT = 36;
+        const RIGHT = 576;
+        const CONTENT_W = RIGHT - LEFT; // 540pt
+
+        const pdf = new PDFDocument({
+          size: "LETTER",
+          margins: { top: 24, bottom: 18, left: LEFT, right: LEFT },
+          autoFirstPage: true,
+        });
         const buffers: Buffer[] = [];
         pdf.on("data", buffers.push.bind(buffers));
         pdf.on("end", () => resolve(Buffer.concat(buffers)));
 
-        // Executive Navy Header Band
-        pdf.rect(0, 0, 612, 92).fill("#0b192c");
-        pdf.rect(0, 92, 612, 4).fill("#c9a86a");
+        const duties = String(docData.dutiesText || "")
+          .split(/\r?\n/)
+          .map((l) => l.replace(/^[•\-*\s]+/, "").trim())
+          .filter(Boolean);
+        const additionalTerms = String(docData.additionalTerms || "").trim();
 
-        pdf.fillColor("#ffffff").font("Helvetica-Bold").fontSize(18).text("C&SH Group Properties, LLC", 54, 24);
+        // Adaptive density sizing so even verbose duties & special provisions remain cleanly on 1 page
+        const totalChars = duties.join(" ").length + additionalTerms.length + String(docData.bonusAndBenefits || "").length;
+        const dense = duties.length > 5 || totalChars > 650;
+        const bodyFontSize = dense ? 9.1 : 9.8;
+        const dutyFontSize = dense ? 8.3 : 8.9;
+        const sectionGap = dense ? 8 : 11;
+
+        // 1. Executive Navy Header Band (Compact 68pt + 3pt Gold Rule)
+        pdf.rect(0, 0, 612, 68).fill("#0b192c");
+        pdf.rect(0, 68, 612, 3).fill("#c9a86a");
+
+        pdf.fillColor("#ffffff").font("Helvetica-Bold").fontSize(16).text("C&SH Group Properties, LLC", LEFT, 16, { lineBreak: false });
         pdf
           .fillColor("#cbd5e1")
           .font("Helvetica")
-          .fontSize(9.5)
+          .fontSize(8.5)
           .text(
             `E: ${docData.signatoryEmail || "candsh@cashgroupproperties.com"}   |   P: ${docData.signatoryPhone || "404-910-3194"}`,
-            54,
-            49
+            LEFT,
+            37,
+            { lineBreak: false }
           );
         pdf
           .fillColor("#94a3b8")
           .font("Helvetica")
-          .fontSize(8.5)
-          .text("CONFIDENTIAL HUMAN RESOURCES & EMPLOYMENT RECORD", 54, 66);
+          .fontSize(7.5)
+          .text("CONFIDENTIAL HUMAN RESOURCES & EMPLOYMENT RECORD", LEFT, 51, { lineBreak: false });
 
         pdf
           .fillColor("#e2c285")
           .font("Helvetica-Bold")
-          .fontSize(8.5)
-          .text(headingTitle, 330, 24, { width: 228, align: "right" });
+          .fontSize(8)
+          .text(headingTitle, 336, 16, { width: RIGHT - 336, align: "right" });
         pdf
           .fillColor("#ffffff")
           .font("Courier-Bold")
-          .fontSize(11.5)
-          .text(docData.referenceNumber || "OFFER-DOC", 330, 39, { width: 228, align: "right" });
+          .fontSize(10.5)
+          .text(docData.referenceNumber || "OFFER-DOC", 336, 29, { width: RIGHT - 336, align: "right" });
         pdf
           .fillColor("#cbd5e1")
           .font("Helvetica")
-          .fontSize(9)
-          .text(`Issued: ${docDateFormatted}`, 330, 57, { width: 228, align: "right" });
+          .fontSize(8.2)
+          .text(`Issued: ${docDateFormatted}`, 336, 45, { width: RIGHT - 336, align: "right" });
 
-        // Property Manager Full Legal Name Block
-        let y = 114;
+        // 2. Property Manager Full Legal Name Block
+        let y = 82;
         const contactParts = [
           docData.streetAddress,
           docData.cityStateZip,
           docData.managerEmail ? `Email: ${docData.managerEmail}` : "",
           docData.managerPhone ? `Phone: ${docData.managerPhone}` : "",
         ].filter(Boolean);
-        const legalBoxHeight = contactParts.length > 0 ? 64 : 46;
+        const contactText = contactParts.join("  •  ");
+        pdf.font("Helvetica").fontSize(8.2);
+        const contactHeight = contactText ? pdf.heightOfString(contactText, { width: CONTENT_W - 22 }) : 0;
+        const legalBoxHeight = contactText ? Math.max(46, 36 + contactHeight) : 38;
 
-        pdf.rect(54, y, 504, legalBoxHeight).fillAndStroke("#f8fafc", "#cbd5e1");
-        pdf.rect(54, y, 4, legalBoxHeight).fill("#0b192c");
+        pdf.rect(LEFT, y, CONTENT_W, legalBoxHeight).fillAndStroke("#f8fafc", "#cbd5e1");
+        pdf.rect(LEFT, y, 4, legalBoxHeight).fill("#0b192c");
 
         pdf
           .fillColor("#64748b")
           .font("Helvetica-Bold")
-          .fontSize(8)
-          .text("PROPERTY MANAGER — FULL LEGAL NAME", 68, y + 10);
+          .fontSize(7.2)
+          .text("PROPERTY MANAGER — FULL LEGAL NAME", LEFT + 12, y + 7);
         pdf
           .fillColor("#0f172a")
           .font("Helvetica-Bold")
-          .fontSize(14)
-          .text(docData.fullLegalName, 68, y + 22, { width: 478 });
-        if (contactParts.length > 0) {
+          .fontSize(13)
+          .text(docData.fullLegalName, LEFT + 12, y + 17, { width: CONTENT_W - 22 });
+        if (contactText) {
           pdf
             .fillColor("#475569")
             .font("Helvetica")
-            .fontSize(8.8)
-            .text(contactParts.join("  •  "), 68, y + 43, { width: 478 });
+            .fontSize(8.2)
+            .text(contactText, LEFT + 12, y + 34, { width: CONTENT_W - 22 });
         }
 
-        y += legalBoxHeight + 16;
+        y += legalBoxHeight + sectionGap;
 
-        // Salutation & Opening Statement
+        // 3. Salutation & Opening Statement
         pdf
           .fillColor("#0f172a")
           .font("Times-Roman")
-          .fontSize(11.5)
-          .text(`Dear ${docData.fullLegalName},`, 54, y);
-        y = pdf.y + 8;
+          .fontSize(bodyFontSize + 0.5)
+          .text(`Dear ${docData.fullLegalName},`, LEFT, y);
+        y = pdf.y + 4;
 
         const openingBody = isOffer
           ? `C&SH Group Properties, LLC is pleased to extend this formal Offer of Employment to ${docData.fullLegalName} for the position of ${docData.jobTitle}, assigned to ${docData.assignedPropertyName}, with an anticipated start date of ${startDateFormatted}. Below are the official terms of your appointment and offered rate of pay.`
@@ -8925,103 +8951,91 @@ async function startServer() {
         pdf
           .fillColor("#1e293b")
           .font("Times-Roman")
-          .fontSize(10.8)
-          .text(openingBody, 54, y, { width: 504, lineGap: 3 });
-        y = pdf.y + 14;
+          .fontSize(bodyFontSize)
+          .text(openingBody, LEFT, y, { width: CONTENT_W, lineGap: 1.5 });
+        y = pdf.y + sectionGap;
 
-        // Highlighted Compensation & Offered Rate of Pay Box
-        const compRows: [string, string][] = [
+        // 4. Highlighted Compensation & Offered Rate of Pay Box (Compact 2-Column Grid)
+        const leftColItems: [string, string][] = [
           ["Full Legal Name", docData.fullLegalName],
-          ["Position / Job Title", docData.jobTitle],
-          ["Employment Classification", docData.employmentClassification],
+          ["Position / Title", docData.jobTitle],
           ["Assigned Property", docData.assignedPropertyName],
+        ];
+        const rightColItems: [string, string][] = [
+          ["Classification", docData.employmentClassification],
           ["Pay Schedule", docData.paySchedule],
           ["Effective Start Date", startDateFormatted],
         ];
-        if (docData.workSchedule) compRows.push(["Work Schedule", docData.workSchedule]);
-        if (docData.bonusAndBenefits) compRows.push(["Bonus & Benefits", docData.bonusAndBenefits]);
+        const fullWidthExtras: [string, string][] = [];
+        if (docData.workSchedule) fullWidthExtras.push(["Work Schedule", docData.workSchedule]);
+        if (docData.bonusAndBenefits) fullWidthExtras.push(["Bonus & Benefits", docData.bonusAndBenefits]);
 
-        const compBoxHeight = 56 + compRows.length * 16 + 10;
-        pdf.rect(54, y, 504, compBoxHeight).fillAndStroke("#eef2ff", "#c7d2fe");
-        pdf.rect(54, y, 504, 44).fill("#1e1b4b");
+        const colWidth = (CONTENT_W - 32) / 2; // 254pt each
+        const labelW = 88;
+        const valW = colWidth - labelW - 4;
+        const fullValW = CONTENT_W - 24 - 92;
+
+        // Pre-measure grid row heights so box border wraps cleanly
+        pdf.font("Helvetica").fontSize(8.4);
+        const pairHeights: number[] = leftColItems.map((lItem, idx) => {
+          const rItem = rightColItems[idx];
+          const lh = pdf.heightOfString(lItem[1], { width: valW });
+          const rh = rItem ? pdf.heightOfString(rItem[1], { width: valW }) : 0;
+          return Math.max(13, lh, rh) + 3;
+        });
+        const extraHeights: number[] = fullWidthExtras.map(([, val]) =>
+          Math.max(13, pdf.heightOfString(val, { width: fullValW })) + 3
+        );
+
+        const bannerH = 38;
+        const gridBodyH =
+          pairHeights.reduce((a, b) => a + b, 0) +
+          extraHeights.reduce((a, b) => a + b, 0) +
+          14;
+        const compBoxHeight = bannerH + gridBodyH;
+
+        pdf.rect(LEFT, y, CONTENT_W, compBoxHeight).fillAndStroke("#eef2ff", "#c7d2fe");
+        pdf.rect(LEFT, y, CONTENT_W, bannerH).fill("#1e1b4b");
 
         pdf
           .fillColor("#c7d2fe")
           .font("Helvetica-Bold")
-          .fontSize(8)
-          .text("OFFERED RATE OF PAY & COMPENSATION TERMS", 68, y + 9);
+          .fontSize(7.2)
+          .text("OFFERED RATE OF PAY & COMPENSATION TERMS", LEFT + 12, y + 7);
         pdf
           .fillColor("#ffffff")
           .font("Helvetica-Bold")
-          .fontSize(14.5)
-          .text(payFormatted, 68, y + 21, { width: 476 });
+          .fontSize(13.5)
+          .text(payFormatted, LEFT + 12, y + 17, { width: CONTENT_W - 24 });
 
-        let cy = y + 54;
-        compRows.forEach(([label, value]) => {
-          pdf.fillColor("#475569").font("Helvetica-Bold").fontSize(9).text(`${label}:`, 68, cy, { width: 155 });
-          pdf.fillColor("#0f172a").font("Helvetica").fontSize(9.2).text(value, 228, cy, { width: 318 });
-          cy += 16;
+        let cy = y + bannerH + 8;
+        const rightColX = LEFT + 12 + colWidth + 8;
+        leftColItems.forEach((lItem, idx) => {
+          const rItem = rightColItems[idx];
+          pdf.fillColor("#475569").font("Helvetica-Bold").fontSize(8.2).text(`${lItem[0]}:`, LEFT + 12, cy, { width: labelW });
+          pdf.fillColor("#0f172a").font("Helvetica").fontSize(8.4).text(lItem[1], LEFT + 12 + labelW, cy, { width: valW });
+          if (rItem) {
+            pdf.fillColor("#475569").font("Helvetica-Bold").fontSize(8.2).text(`${rItem[0]}:`, rightColX, cy, { width: labelW });
+            pdf.fillColor("#0f172a").font("Helvetica").fontSize(8.4).text(rItem[1], rightColX + labelW, cy, { width: valW });
+          }
+          cy += pairHeights[idx];
         });
 
-        y += compBoxHeight + 16;
+        fullWidthExtras.forEach(([lbl, val], idx) => {
+          pdf.fillColor("#475569").font("Helvetica-Bold").fontSize(8.2).text(`${lbl}:`, LEFT + 12, cy, { width: 90 });
+          pdf.fillColor("#0f172a").font("Helvetica").fontSize(8.4).text(val, LEFT + 12 + 92, cy, { width: fullValW });
+          cy += extraHeights[idx];
+        });
 
-        // Core Responsibilities
-        const duties = String(docData.dutiesText || "")
-          .split(/\r?\n/)
-          .map((l) => l.replace(/^[•\-*\s]+/, "").trim())
-          .filter(Boolean);
+        y += compBoxHeight + sectionGap;
 
-        if (duties.length > 0) {
-          if (y > 620) {
-            pdf.addPage();
-            y = 54;
-          }
-          pdf
-            .fillColor("#0f172a")
-            .font("Helvetica-Bold")
-            .fontSize(10)
-            .text("Core Property Management Responsibilities", 54, y);
-          y = pdf.y + 6;
-          duties.forEach((duty) => {
-            if (y > 690) {
-              pdf.addPage();
-              y = 54;
-            }
-            pdf
-              .fillColor("#1e293b")
-              .font("Helvetica")
-              .fontSize(9.3)
-              .text(`•  ${duty}`, 62, y, { width: 492, lineGap: 2 });
-            y = pdf.y + 4;
-          });
-          y += 8;
-        }
+        // Reserve bottom space strictly for Closing + Signature Block + Footer so NOTHING ever spills onto Page 2
+        const FOOTER_RULE_Y = 754;
+        const FOOTER_TEXT_Y = 761;
+        const SIG_BLOCK_HEIGHT = 66;
+        const MAX_SIG_Y = FOOTER_RULE_Y - SIG_BLOCK_HEIGHT - 10; // 678
 
-        // Additional Terms
-        if (docData.additionalTerms) {
-          if (y > 640) {
-            pdf.addPage();
-            y = 54;
-          }
-          pdf
-            .fillColor("#0f172a")
-            .font("Helvetica-Bold")
-            .fontSize(10)
-            .text("Additional Terms & Special Provisions", 54, y);
-          y = pdf.y + 5;
-          pdf
-            .fillColor("#1e293b")
-            .font("Times-Roman")
-            .fontSize(10)
-            .text(docData.additionalTerms, 54, y, { width: 504, lineGap: 2.5 });
-          y = pdf.y + 12;
-        }
-
-        // Closing Statement
-        if (y > 590) {
-          pdf.addPage();
-          y = 54;
-        }
+        // Measure closing line height in advance
         const closingLine = isOffer
           ? `We are excited to welcome ${docData.fullLegalName} to C&SH Group Properties, LLC.${
               expDateFormatted
@@ -9030,56 +9044,108 @@ async function startServer() {
             }`
           : `This Employment Document is issued by C&SH Group Properties, LLC as an official verification of ${docData.fullLegalName}'s position and offered rate of pay (${payFormatted}).`;
 
+        pdf.font("Times-Roman").fontSize(bodyFontSize - 0.3);
+        const closingHeight = pdf.heightOfString(closingLine, { width: CONTENT_W, lineGap: 1.5 });
+        const maxMiddleBottomY = MAX_SIG_Y - closingHeight - 16;
+
+        // 5. Core Responsibilities (strictly bounded within 1-page budget)
+        if (duties.length > 0 && y < maxMiddleBottomY - 24) {
+          pdf
+            .fillColor("#0f172a")
+            .font("Helvetica-Bold")
+            .fontSize(9.2)
+            .text("Core Property Management Responsibilities", LEFT, y);
+          y = pdf.y + 4;
+
+          const termsReserve = additionalTerms ? 48 : 0;
+          const dutiesCeiling = maxMiddleBottomY - termsReserve;
+
+          for (const duty of duties) {
+            pdf.font("Helvetica").fontSize(dutyFontSize);
+            const h = pdf.heightOfString(`•  ${duty}`, { width: CONTENT_W - 10, lineGap: 1 });
+            if (y + h > dutiesCeiling) break;
+            pdf
+              .fillColor("#1e293b")
+              .font("Helvetica")
+              .fontSize(dutyFontSize)
+              .text(`•  ${duty}`, LEFT + 6, y, { width: CONTENT_W - 10, lineGap: 1 });
+            y = pdf.y + 2.5;
+          }
+          y += sectionGap - 3;
+        }
+
+        // 6. Additional Terms & Special Provisions (if any, clipped safely within 1-page budget)
+        if (additionalTerms && y < maxMiddleBottomY - 22) {
+          pdf
+            .fillColor("#0f172a")
+            .font("Helvetica-Bold")
+            .fontSize(9.2)
+            .text("Additional Terms & Special Provisions", LEFT, y);
+          y = pdf.y + 3;
+          const availH = Math.max(18, maxMiddleBottomY - y);
+          pdf
+            .fillColor("#1e293b")
+            .font("Times-Roman")
+            .fontSize(dutyFontSize + 0.3)
+            .text(additionalTerms, LEFT, y, {
+              width: CONTENT_W,
+              height: availH,
+              ellipsis: true,
+              lineGap: 1.2,
+            });
+          y = Math.min(pdf.y + sectionGap - 2, maxMiddleBottomY);
+        }
+
+        // 7. Closing Statement
+        const closingY = Math.min(y + 2, MAX_SIG_Y - closingHeight - 12);
         pdf
           .fillColor("#334155")
           .font("Times-Roman")
-          .fontSize(10.2)
-          .text(closingLine, 54, y, { width: 504, lineGap: 2.5 });
-        y = pdf.y + 22;
+          .fontSize(bodyFontSize - 0.3)
+          .text(closingLine, LEFT, closingY, { width: CONTENT_W, lineGap: 1.5 });
+        y = pdf.y + 12;
 
-        // Dual Signature & Acceptance Block
-        if (y > 640) {
-          pdf.addPage();
-          y = 60;
-        }
-        const sigY = y;
+        // 8. Dual Signature & Acceptance Block (Always anchored cleanly on Page 1)
+        const sigY = Math.min(Math.max(y + 4, 650), MAX_SIG_Y);
+        const rightSigX = 324;
+
         // Left: Company Signatory
-        pdf.fillColor("#64748b").font("Helvetica-Bold").fontSize(8.5).text("ISSUED & AUTHORIZED BY:", 54, sigY);
-        pdf.strokeColor("#334155").lineWidth(0.8).moveTo(54, sigY + 34).lineTo(270, sigY + 34).stroke();
+        pdf.fillColor("#64748b").font("Helvetica-Bold").fontSize(8).text("ISSUED & AUTHORIZED BY:", LEFT, sigY, { lineBreak: false });
+        pdf.strokeColor("#334155").lineWidth(0.8).moveTo(LEFT, sigY + 26).lineTo(276, sigY + 26).stroke();
         pdf
           .fillColor("#0f172a")
           .font("Helvetica-Bold")
-          .fontSize(10)
-          .text(docData.signatoryName || "Housing Management", 54, sigY + 40);
-        pdf.fillColor("#334155").font("Helvetica").fontSize(9).text("C&SH Group Properties, LLC", 54, sigY + 54);
-        pdf.fillColor("#475569").font("Helvetica").fontSize(8.5).text(`Date: ${docDateFormatted}`, 54, sigY + 67);
+          .fontSize(9.5)
+          .text(docData.signatoryName || "Housing Management", LEFT, sigY + 31, { width: 240, lineBreak: false });
+        pdf.fillColor("#334155").font("Helvetica").fontSize(8.5).text("C&SH Group Properties, LLC", LEFT, sigY + 43, { lineBreak: false });
+        pdf.fillColor("#475569").font("Helvetica").fontSize(8).text(`Date: ${docDateFormatted}`, LEFT, sigY + 55, { lineBreak: false });
 
         // Right: Property Manager Acceptance
-        pdf.fillColor("#64748b").font("Helvetica-Bold").fontSize(8.5).text("ACKNOWLEDGED & ACCEPTED BY:", 318, sigY);
-        pdf.strokeColor("#334155").lineWidth(0.8).moveTo(318, sigY + 34).lineTo(558, sigY + 34).stroke();
+        pdf.fillColor("#64748b").font("Helvetica-Bold").fontSize(8).text("ACKNOWLEDGED & ACCEPTED BY:", rightSigX, sigY, { lineBreak: false });
+        pdf.strokeColor("#334155").lineWidth(0.8).moveTo(rightSigX, sigY + 26).lineTo(RIGHT, sigY + 26).stroke();
         pdf
           .fillColor("#0f172a")
           .font("Helvetica-Bold")
-          .fontSize(10)
-          .text(docData.fullLegalName, 318, sigY + 40, { width: 240 });
+          .fontSize(9.5)
+          .text(docData.fullLegalName, rightSigX, sigY + 31, { width: RIGHT - rightSigX, lineBreak: false });
         pdf
           .fillColor("#334155")
           .font("Helvetica")
-          .fontSize(9)
-          .text(`Full Legal Name  |  ${docData.jobTitle}`, 318, sigY + 54, { width: 240 });
-        pdf.fillColor("#475569").font("Helvetica").fontSize(8.5).text("Date: ________________________", 318, sigY + 67);
+          .fontSize(8.5)
+          .text(`Full Legal Name  |  ${docData.jobTitle}`, rightSigX, sigY + 43, { width: RIGHT - rightSigX, lineBreak: false });
+        pdf.fillColor("#475569").font("Helvetica").fontSize(8).text("Date: ________________________", rightSigX, sigY + 55, { lineBreak: false });
 
-        // Footer
-        pdf.strokeColor("#e2e8f0").lineWidth(0.8).moveTo(54, 742).lineTo(558, 742).stroke();
+        // 9. Footer (Strictly inside bottom margin — never creates Page 2)
+        pdf.strokeColor("#e2e8f0").lineWidth(0.8).moveTo(LEFT, FOOTER_RULE_Y).lineTo(RIGHT, FOOTER_RULE_Y).stroke();
         pdf
           .fillColor("#64748b")
           .font("Helvetica")
-          .fontSize(8)
+          .fontSize(7.5)
           .text(
             `C&SH Group Properties, LLC  •  ${headingTitle}  •  Ref: ${docData.referenceNumber}  •  ${docData.fullLegalName}`,
-            54,
-            750,
-            { width: 504, align: "center" }
+            LEFT,
+            FOOTER_TEXT_Y,
+            { width: CONTENT_W, align: "center", lineBreak: false }
           );
 
         pdf.end();
