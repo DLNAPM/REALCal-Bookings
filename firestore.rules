@@ -39,7 +39,8 @@ service cloud.firestore {
     function isValidUser(data) {
       return data.keys().hasAll(['email', 'displayName', 'photoURL', 'role', 'createdAt']) && 
         (data.keys().hasAll(['tollFreeAccept']) ? data.tollFreeAccept is bool : true) &&
-        data.keys().size() >= 5 && data.keys().size() <= 6 &&
+        (data.keys().hasAll(['inactivityTimeoutMinutes']) ? (data.inactivityTimeoutMinutes is number && data.inactivityTimeoutMinutes >= 1 && data.inactivityTimeoutMinutes <= 240) : true) &&
+        data.keys().size() >= 5 && data.keys().size() <= 7 &&
         data.email is string && data.email.size() <= 256 &&
         data.displayName is string && data.displayName.size() <= 128 &&
         data.photoURL is string && data.photoURL.size() <= 1024 &&
@@ -215,7 +216,7 @@ service cloud.firestore {
         (
           isAdmin() ||
           request.auth.token.email in ['dlaniger.napm.consulting@gmail.com', 'monnib30228@gmail.com', 'reach_dlaniger@hotmail.com'] ||
-          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'tollFreeAccept'])
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'tollFreeAccept', 'inactivityTimeoutMinutes'])
         );
         
       allow delete: if isAdmin() || request.auth.token.email in ['dlaniger.napm.consulting@gmail.com', 'monnib30228@gmail.com', 'reach_dlaniger@hotmail.com'];

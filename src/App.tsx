@@ -23,6 +23,7 @@ import { Survey } from './pages/Survey';
 import { AlertsAndEvents } from './pages/AlertsAndEvents';
 import { DeviceSettings } from './pages/DeviceSettings';
 import { HelpModal } from './components/HelpModal';
+import { InactivityGuard } from './components/InactivityGuard';
 
 export default function App() {
   return (
@@ -51,6 +52,7 @@ export default function App() {
            <Route path="/faq" element={<FAQ />} />
            <Route path="*" element={<Home />} />
         </Routes>
+        <InactivityGuard />
         <HelpModal />
       </BrowserRouter>
     </AuthProvider>

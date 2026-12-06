@@ -9428,6 +9428,134 @@ async function startServer() {
     }
   });
 
+  // =========================================================================
+  // USER INACTIVITY TIMEOUT SETTINGS (Per-User & Admin-Configurable)
+  // =========================================================================
+  const USER_SETTINGS_FILE = path.resolve(process.cwd(), "data", "user-settings.json");
+  const DEFAULT_INACTIVITY_MINUTES = 15;
+
+  const readLocalUserSettings = (): Record<string, { inactivityTimeoutMinutes: number; updatedAt: string }> => {
+    try {
+      if (!fs.existsSync(USER_SETTINGS_FILE)) return {};
+      const parsed = JSON.parse(fs.readFileSync(USER_SETTINGS_FILE, "utf-8"));
+      return parsed && typeof parsed === "object" ? parsed : {};
+    } catch {
+      return {};
+    }
+  };
+
+  const writeLocalUserSettings = (map: Record<string, { inactivityTimeoutMinutes: number; updatedAt: string }>) => {
+    try {
+      const dir = path.dirname(USER_SETTINGS_FILE);
+      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(USER_SETTINGS_FILE, JSON.stringify(map, null, 2), "utf-8");
+    } catch (e: any) {
+      console.warn("[UserSettings] Local save warning:", e.message);
+    }
+  };
+
+  const normalizeTimeoutMinutes = (val: any): number | null => {
+    const num = Math.round(Number(val));
+    if (!Number.isFinite(num) || num < 1 || num > 240) return null;
+    return num;
+  };
+
+  const canAccessUserSettings = (req: any, targetUid: string): boolean => {
+    if (verifyDeviceAdmin(req)) return true;
+    const headerUid = String(req.headers["x-user-uid"] || "").trim();
+    const headerEmail = String(req.headers["x-user-email"] || "").trim();
+    return Boolean(headerUid && headerEmail && headerUid === targetUid);
+  };
+
+  // GET /api/user-settings (Admin only — returns saved per-user timeout map)
+  app.get("/api/user-settings", async (req, res) => {
+    try {
+      if (!verifyDeviceAdmin(req)) {
+        return res.status(403).json({ success: false, error: "Administrator access required." });
+      }
+      const settings = readLocalUserSettings();
+      res.json({ success: true, settings, defaultInactivityTimeoutMinutes: DEFAULT_INACTIVITY_MINUTES });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: "Failed to load user settings." });
+    }
+  });
+
+  // GET /api/user-settings/:uid (Self or Admin)
+  app.get("/api/user-settings/:uid", async (req, res) => {
+    try {
+      const uid = String(req.params.uid || "").trim();
+      if (!/^[a-zA-Z0-9_-]{3,128}$/.test(uid)) {
+        return res.status(400).json({ success: false, error: "Invalid user ID." });
+      }
+      if (!canAccessUserSettings(req, uid)) {
+        return res.status(403).json({ success: false, error: "Unauthorized access to user settings." });
+      }
+
+      const localMap = readLocalUserSettings();
+      let timeoutMinutes = localMap[uid]?.inactivityTimeoutMinutes;
+
+      if (timeoutMinutes === undefined && db) {
+        try {
+          const snap = await db.collection("users").doc(uid).get();
+          const fsVal = normalizeTimeoutMinutes(snap.data()?.inactivityTimeoutMinutes);
+          if (fsVal !== null) timeoutMinutes = fsVal;
+        } catch {}
+      }
+
+      res.json({
+        success: true,
+        uid,
+        inactivityTimeoutMinutes: timeoutMinutes ?? DEFAULT_INACTIVITY_MINUTES,
+        isConfigured: timeoutMinutes !== undefined,
+      });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: "Failed to load user settings." });
+    }
+  });
+
+  // POST /api/user-settings/:uid (Self or Admin)
+  app.post("/api/user-settings/:uid", async (req, res) => {
+    try {
+      const uid = String(req.params.uid || "").trim();
+      if (!/^[a-zA-Z0-9_-]{3,128}$/.test(uid)) {
+        return res.status(400).json({ success: false, error: "Invalid user ID." });
+      }
+      if (!canAccessUserSettings(req, uid)) {
+        return res.status(403).json({ success: false, error: "Unauthorized to update user settings." });
+      }
+
+      const normalized = normalizeTimeoutMinutes(req.body?.inactivityTimeoutMinutes);
+      if (normalized === null) {
+        return res.status(400).json({
+          success: false,
+          error: "Inactivity timeout must be a whole number between 1 and 240 minutes.",
+        });
+      }
+
+      const nowIso = new Date().toISOString();
+      const localMap = readLocalUserSettings();
+      localMap[uid] = { inactivityTimeoutMinutes: normalized, updatedAt: nowIso };
+      writeLocalUserSettings(localMap);
+
+      if (db) {
+        try {
+          await db.collection("users").doc(uid).set({ inactivityTimeoutMinutes: normalized }, { merge: true });
+        } catch (fsErr: any) {
+          console.warn("[UserSettings] Firestore sync warning:", fsErr.message);
+        }
+      }
+
+      res.json({
+        success: true,
+        uid,
+        inactivityTimeoutMinutes: normalized,
+        updatedAt: nowIso,
+      });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: "Failed to save user settings." });
+    }
+  });
+
   // --- VITE / STATIC / FALLBACK ---
 
   if (isProd) {

@@ -5,7 +5,7 @@ import { YamiryLockGuide } from '../components/YamiryLockGuide';
 import { collection, query, where, getDocs, doc, updateDoc, getDoc, serverTimestamp, deleteDoc, setDoc } from 'firebase/firestore';
 import { Booking, Property, getImageUrl } from '../types';
 import { useNavigate, Link } from 'react-router-dom';
-import { ChevronLeft, Calendar as CalendarIcon, XCircle, CheckCircle, CheckCircle2, Lock, Home, MapPin, Edit3, X, Trash2, Printer, CreditCard, Loader2, AlertCircle, ArrowUpDown, Receipt, Star, MessageSquare, Cpu } from 'lucide-react';
+import { ChevronLeft, Calendar as CalendarIcon, XCircle, CheckCircle, CheckCircle2, Lock, Home, MapPin, Edit3, X, Trash2, Printer, CreditCard, Loader2, AlertCircle, ArrowUpDown, Receipt, Star, MessageSquare, Cpu, Settings } from 'lucide-react';
 import { parseISO, differenceInHours } from 'date-fns';
 import { Calendar } from '../components/Calendar';
 import { LegalFooter } from '../components/LegalFooter';
@@ -85,7 +85,7 @@ export const formatBookedDateTime = (createdAt: any) => {
 
 
 export const MyBookings: React.FC = () => {
-    const { user, loading } = useAuth();
+    const { user, loading, openUserSettings } = useAuth();
     const navigate = useNavigate();
     const [bookings, setBookings] = useState<(Booking & { propertyName?: string; propertyImage?: string; property?: Property | null })[]>([]);
     const [filter, setFilter] = useState<'active' | 'checked-out' | 'cancelled'>('active');
@@ -904,6 +904,17 @@ export const MyBookings: React.FC = () => {
                                 <Cpu size={15} className="text-indigo-600" />
                                 <span>Device Settings</span>
                             </Link>
+                        )}
+                        {user && (
+                            <button
+                                type="button"
+                                onClick={openUserSettings}
+                                className="text-xs sm:text-sm font-bold text-slate-600 hover:text-indigo-600 flex items-center gap-1.5 transition-colors cursor-pointer"
+                                title={`User Settings • Auto-logoff: ${user.inactivityTimeoutMinutes} min`}
+                            >
+                                <Settings size={15} className="text-indigo-600" />
+                                <span className="hidden sm:inline">User Settings ({user.inactivityTimeoutMinutes}m)</span>
+                            </button>
                         )}
                         <div className="font-bold text-slate-800 flex items-center gap-2">
                             <CalendarIcon size={18} className="text-indigo-500" />

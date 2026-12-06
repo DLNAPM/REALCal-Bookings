@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useRef, useMemo } from 'react';
-import { useAuth, isAdminEmail } from '../contexts/AuthContext';
+import { useAuth, isAdminEmail, DEFAULT_INACTIVITY_TIMEOUT_MINUTES } from '../contexts/AuthContext';
 import { db, signOut } from '../lib/firebase';
 import { collection, query, onSnapshot, addDoc, serverTimestamp, getDocs, doc, deleteDoc, updateDoc, setDoc, getDoc, writeBatch, orderBy } from 'firebase/firestore';
 import { Navigate, useNavigate, Link } from 'react-router-dom';
@@ -53,7 +53,7 @@ const formatBookedDateTime = (createdAt: any) => {
 };
 
 export const AdminDashboard: React.FC = () => {
-  const { user, loading } = useAuth();
+  const { user, loading, openUserSettings, updateInactivityTimeout } = useAuth();
   const navigate = useNavigate();
   const [maintenanceAlertsCount, setMaintenanceAlertsCount] = useState<number>(0);
   const [users, setUsers] = useState<any[]>([]);
@@ -250,6 +250,8 @@ export const AdminDashboard: React.FC = () => {
   const [editUserDisplayName, setEditUserDisplayName] = useState('');
   const [editUserPhotoURL, setEditUserPhotoURL] = useState('');
   const [editUserTollFreeAccept, setEditUserTollFreeAccept] = useState(false);
+  const [editUserInactivityMinutes, setEditUserInactivityMinutes] = useState<string>(String(DEFAULT_INACTIVITY_TIMEOUT_MINUTES));
+  const [userTimeoutMap, setUserTimeoutMap] = useState<Record<string, number>>({});
   const [updatingUser, setUpdatingUser] = useState(false);
 
   const [globalSettings, setGlobalSettings] = useState<any>(null);
@@ -457,12 +459,43 @@ export const AdminDashboard: React.FC = () => {
     }
   }, [activePropertyId, properties]);
 
+  const fetchAdminUserSettingsMap = async () => {
+    if (!user?.email) return;
+    try {
+      const res = await fetch('/api/user-settings', {
+        headers: {
+          'x-user-email': user.email,
+          'x-user-role': user.role || 'admin',
+        },
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data?.success && data?.settings && typeof data.settings === 'object') {
+        const nextMap: Record<string, number> = {};
+        Object.entries(data.settings).forEach(([uidKey, val]: [string, any]) => {
+          const mins = Math.round(Number(val?.inactivityTimeoutMinutes));
+          if (Number.isFinite(mins) && mins >= 1 && mins <= 240) {
+            nextMap[uidKey] = mins;
+          }
+        });
+        setUserTimeoutMap(nextMap);
+      }
+    } catch {}
+  };
+
+  useEffect(() => {
+    if (user?.email) {
+      void fetchAdminUserSettingsMap();
+    }
+  }, [user?.email]);
+
   const handleRefreshUsers = async () => {
     if (!db) return;
     setRefreshingUsers(true);
     try {
       const snap = await getDocs(query(collection(db, 'users')));
       setUsers(snap.docs.map(d => ({ uid: d.id, ...d.data() })));
+      await fetchAdminUserSettingsMap();
     } catch (error) {
       console.error("Manual refresh users error:", error);
     } finally {
@@ -477,11 +510,21 @@ export const AdminDashboard: React.FC = () => {
     setEditUserDisplayName(u.displayName || '');
     setEditUserPhotoURL(u.photoURL || '');
     setEditUserTollFreeAccept(!!u.tollFreeAccept);
+    const configuredMinutes =
+      Number(userTimeoutMap[u.uid]) ||
+      Number(u.inactivityTimeoutMinutes) ||
+      DEFAULT_INACTIVITY_TIMEOUT_MINUTES;
+    setEditUserInactivityMinutes(String(configuredMinutes));
   };
 
   const handleUpdateUserProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingUser || !db) return;
+    const parsedMinutes = Math.round(Number(editUserInactivityMinutes));
+    if (!Number.isFinite(parsedMinutes) || parsedMinutes < 1 || parsedMinutes > 240) {
+      alert('Inactivity auto-logoff timer must be between 1 and 240 minutes.');
+      return;
+    }
     setUpdatingUser(true);
     try {
       await updateDoc(doc(db, 'users', editingUser.uid), {
@@ -490,6 +533,26 @@ export const AdminDashboard: React.FC = () => {
         photoURL: editUserPhotoURL,
         tollFreeAccept: editUserTollFreeAccept,
       });
+
+      const settingsRes = await fetch(`/api/user-settings/${encodeURIComponent(editingUser.uid)}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-user-email': user?.email || '',
+          'x-user-role': user?.role || 'admin',
+        },
+        body: JSON.stringify({ inactivityTimeoutMinutes: parsedMinutes }),
+      });
+      if (!settingsRes.ok) {
+        const errData = await settingsRes.json().catch(() => ({}));
+        throw new Error(errData?.error || 'Failed to save inactivity timeout setting.');
+      }
+
+      setUserTimeoutMap((prev) => ({ ...prev, [editingUser.uid]: parsedMinutes }));
+      if (editingUser.uid === user?.uid) {
+        await updateInactivityTimeout(parsedMinutes);
+      }
+
       setEditingUser(null);
     } catch (err: any) {
       alert(`Failed to update user profile: ${err.message}`);
@@ -3683,13 +3746,20 @@ C.&S.H. Group Properties, LLC
                 <Cpu size={15} className="text-indigo-600" />
                 <span>Device Settings</span>
               </Link>
-              <div className="flex items-center gap-2 bg-white py-1 pl-1 pr-2 sm:pr-4 rounded-full border border-slate-200 shadow-sm">
+              <button
+                type="button"
+                onClick={openUserSettings}
+                className="flex items-center gap-2 bg-white hover:bg-indigo-50/70 hover:border-indigo-300 transition-all py-1 pl-1 pr-2.5 sm:pr-4 rounded-full border border-slate-200 shadow-sm cursor-pointer"
+                title={`User Settings • Inactivity auto-logoff: ${user?.inactivityTimeoutMinutes || DEFAULT_INACTIVITY_TIMEOUT_MINUTES} min`}
+              >
                   {user?.photoURL && <img src={user.photoURL} alt="Avatar" className="w-6 h-6 sm:w-8 sm:h-8 rounded-full" referrerPolicy="no-referrer" />}
                   <div className="text-left hidden xs:block">
                     <p className="font-semibold text-xs leading-none text-slate-800 truncate max-w-[90px]">{user?.displayName ? user.displayName.split(' ')[0] : 'Admin'}</p>
-                    <p className="text-[9px] text-indigo-600 font-medium leading-none mt-0.5">Control</p>
+                    <p className="text-[9px] text-indigo-600 font-semibold leading-none mt-0.5 flex items-center gap-0.5">
+                      <Clock size={9} /> Settings ({user?.inactivityTimeoutMinutes || DEFAULT_INACTIVITY_TIMEOUT_MINUTES}m)
+                    </p>
                   </div>
-              </div>
+              </button>
               <button 
                 onClick={async () => {
                   try {
@@ -5802,6 +5872,7 @@ C.&S.H. Group Properties, LLC
                          <th className="px-4 py-3 font-bold text-slate-400 uppercase tracking-widest">User</th>
                          <th className="px-4 py-3 font-bold text-slate-400 uppercase tracking-widest">Email</th>
                          <th className="px-4 py-3 font-bold text-slate-400 uppercase tracking-widest">Role</th>
+                         <th className="px-4 py-3 font-bold text-slate-400 uppercase tracking-widest text-center">Auto-Logoff</th>
                          <th className="px-4 py-3 font-bold text-slate-400 uppercase tracking-widest text-right">Toll-free-accept</th>
                          <th className="px-4 py-3 font-bold text-slate-400 uppercase tracking-widest text-center">Actions</th>
                       </tr>
@@ -5817,6 +5888,12 @@ C.&S.H. Group Properties, LLC
                             <td className="px-4 py-4">
                                <span className={cn("px-2 py-1 rounded-md text-[10px] font-bold uppercase", u.role === 'admin' ? "bg-purple-100 text-purple-700" : "bg-slate-100 text-slate-600")}>
                                   {u.role}
+                               </span>
+                            </td>
+                            <td className="px-4 py-4 text-center">
+                               <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-100">
+                                  <Clock size={11} />
+                                  {userTimeoutMap[u.uid] || u.inactivityTimeoutMinutes || DEFAULT_INACTIVITY_TIMEOUT_MINUTES} min
                                </span>
                             </td>
                             <td className="px-4 py-4 text-right">
@@ -5897,6 +5974,25 @@ C.&S.H. Group Properties, LLC
                             <option value="user">User</option>
                             <option value="admin">Admin</option>
                          </select>
+                      </div>
+
+                      <div>
+                         <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
+                            Inactivity Auto-Logoff Timer (Minutes)
+                         </label>
+                         <input
+                            type="number"
+                            min={1}
+                            max={240}
+                            step={1}
+                            required
+                            value={editUserInactivityMinutes}
+                            onChange={(e) => setEditUserInactivityMinutes(e.target.value)}
+                            className="w-full border border-slate-200 rounded-xl p-3 bg-white shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition-all text-sm font-bold text-slate-800"
+                         />
+                         <p className="text-[11px] text-slate-500 mt-1">
+                            Displays a 2-minute logoff notice warning about unsaved activity before automatically signing the user out.
+                         </p>
                       </div>
 
                       <div className="flex items-center gap-3 bg-slate-50 p-3 rounded-xl border border-slate-150">

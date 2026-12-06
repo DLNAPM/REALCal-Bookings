@@ -7,7 +7,7 @@ import {
   Calendar as CalendarIcon, Key, LogOut, ChevronRight, Lock, BellRing, 
   ShieldCheck, MessageSquare, HelpCircle, MapPin, Ticket, Sparkles, 
   Music, Trophy, Compass, Smile, RotateCw, RefreshCw, CheckCircle2, Star,
-  Cpu
+  Cpu, Settings
 } from 'lucide-react';
 import { Property, getImageUrl } from '../types';
 import { PrivacyPolicyModal } from '../components/PrivacyPolicyModal';
@@ -18,7 +18,7 @@ import { LegalFooter } from '../components/LegalFooter';
 import { fetchLiveEventsForProperty, EventItem } from '../data/events';
 
 export const Home: React.FC = () => {
-    const { user, loading } = useAuth();
+    const { user, loading, openUserSettings } = useAuth();
     const [properties, setProperties] = useState<Property[]>([]);
     const [isPrivacyOpen, setIsPrivacyOpen] = useState(false);
     const [activeTab, setActiveTab] = useState<'properties' | 'events'>('properties');
@@ -239,13 +239,20 @@ export const Home: React.FC = () => {
                                       <CheckCircle2 size={13} className="text-emerald-600 inline shrink-0" />
                                     )}
                                 </Link>
-                                <div className="flex items-center gap-2 bg-white py-1 pl-1 pr-2 sm:pr-4 rounded-full border border-slate-200 shadow-sm">
+                                <button
+                                  type="button"
+                                  onClick={openUserSettings}
+                                  className="flex items-center gap-2 bg-white hover:bg-indigo-50/60 hover:border-indigo-300 transition-all py-1 pl-1 pr-2.5 sm:pr-3.5 rounded-full border border-slate-200 shadow-sm cursor-pointer"
+                                  title={`User Settings • Inactivity auto-logoff: ${user.inactivityTimeoutMinutes} min`}
+                                >
                                   {user.photoURL && <img src={user.photoURL} alt="Avatar" className="w-6 h-6 sm:w-8 sm:h-8 rounded-full" referrerPolicy="no-referrer" />}
                                   <div className="text-left hidden sm:block">
                                     <p className="font-semibold text-xs leading-none text-slate-800 truncate max-w-[80px]">{user.displayName ? user.displayName.split(' ')[0] : 'Guest'}</p>
-                                    <p className="text-[9px] text-indigo-600 font-medium leading-none mt-0.5">Welcome</p>
+                                    <p className="text-[9px] text-indigo-600 font-semibold leading-none mt-0.5 flex items-center gap-0.5">
+                                      <Settings size={9} /> Settings ({user.inactivityTimeoutMinutes}m)
+                                    </p>
                                   </div>
-                                </div>
+                                </button>
                                 <button 
                                   onClick={handleSignOut} 
                                   className="text-slate-400 hover:text-red-500 transition-colors p-1.5 sm:p-2 bg-white rounded-full border border-slate-200 shadow-sm cursor-pointer"
