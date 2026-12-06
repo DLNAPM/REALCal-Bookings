@@ -8838,6 +8838,10 @@ async function startServer() {
       companyAddress,
       lastEmailedAt: existing?.lastEmailedAt || null,
       lastEmailedTo: existing?.lastEmailedTo || null,
+      lastUnlockedAt: existing?.lastUnlockedAt || null,
+      lastUnlockedReason: existing?.lastUnlockedReason || null,
+      lastUnlockedBy: existing?.lastUnlockedBy || null,
+      unlockHistory: Array.isArray(existing?.unlockHistory) ? existing.unlockHistory : [],
       createdAt: existing?.createdAt || nowIso,
       updatedAt: nowIso,
     };
@@ -9241,6 +9245,66 @@ async function startServer() {
     } catch (err: any) {
       console.error("[API] Error saving offer letter:", err.message);
       res.status(500).json({ success: false, error: "Failed to save Offer Letter." });
+    }
+  });
+
+  // POST /api/offer-letters/:id/unlock (Admin only — unlock finalized Offer Letter or Employment Document with audit reason)
+  app.post("/api/offer-letters/:id/unlock", async (req, res) => {
+    try {
+      if (!verifyDeviceAdmin(req)) {
+        return res.status(403).json({ success: false, error: "Administrator access required." });
+      }
+      const id = String(req.params.id || "").trim();
+      if (!/^[a-zA-Z0-9_-]{3,80}$/.test(id)) {
+        return res.status(400).json({ success: false, error: "Invalid document ID." });
+      }
+      const reason = String(req.body?.reason || "").replace(/\s+/g, " ").trim().slice(0, 500);
+      if (reason.length < 5) {
+        return res.status(400).json({
+          success: false,
+          error: "Please provide a clear reason (at least 5 characters) for unlocking this finalized document.",
+        });
+      }
+
+      const existingList = await getAllOfferLettersMerged();
+      const existing = existingList.find((d: any) => d.id === id);
+      if (!existing) {
+        return res.status(404).json({ success: false, error: "Document not found." });
+      }
+
+      const nowIso = new Date().toISOString();
+      const unlockedBy = String(req.headers["x-user-email"] || "admin").trim().slice(0, 160);
+      const prevHistory = Array.isArray(existing.unlockHistory) ? existing.unlockHistory : [];
+      const auditEntry = {
+        unlockedAt: nowIso,
+        unlockedBy,
+        reason,
+        previousReferenceNumber: existing.referenceNumber || "",
+      };
+
+      const unlockedDoc = {
+        ...existing,
+        status: "draft",
+        lastUnlockedAt: nowIso,
+        lastUnlockedReason: reason,
+        lastUnlockedBy: unlockedBy,
+        unlockHistory: [auditEntry, ...prevHistory].slice(0, 25),
+        updatedAt: nowIso,
+      };
+
+      saveLocalOfferLetter(unlockedDoc);
+      if (db) {
+        try {
+          await db.collection("offer_letters").doc(id).set(unlockedDoc, { merge: true });
+        } catch (dbErr: any) {
+          console.warn("[OfferLetters] Firestore unlock sync warning:", dbErr.message);
+        }
+      }
+
+      res.json({ success: true, document: unlockedDoc });
+    } catch (err: any) {
+      console.error("[API] Error unlocking offer letter:", err.message);
+      res.status(500).json({ success: false, error: "Failed to unlock document." });
     }
   });
 

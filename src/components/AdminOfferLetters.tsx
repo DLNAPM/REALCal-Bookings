@@ -22,6 +22,7 @@ import {
   ShieldCheck,
   Send,
   Lock,
+  Unlock,
   MapPin
 } from 'lucide-react';
 import { Property, PropertyManager } from '../types';
@@ -70,6 +71,15 @@ export interface PropertyManagerOfferDoc {
   companyAddress: string;
   lastEmailedAt?: string | null;
   lastEmailedTo?: string | null;
+  lastUnlockedAt?: string | null;
+  lastUnlockedReason?: string | null;
+  lastUnlockedBy?: string | null;
+  unlockHistory?: {
+    unlockedAt: string;
+    unlockedBy: string;
+    reason: string;
+    previousReferenceNumber: string;
+  }[];
   createdAt?: string;
   updatedAt?: string;
 }
@@ -304,6 +314,14 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
   const [emailCustomNote, setEmailCustomNote] = useState<string>('');
   const [sendingEmail, setSendingEmail] = useState<boolean>(false);
 
+  // Unlock finalized document modal state
+  const [unlockModalDoc, setUnlockModalDoc] = useState<PropertyManagerOfferDoc | null>(null);
+  const [unlockReason, setUnlockReason] = useState<string>('');
+  const [unlocking, setUnlocking] = useState<boolean>(false);
+  const [unlockError, setUnlockError] = useState<string | null>(null);
+  const [currentUnlockReasonNote, setCurrentUnlockReasonNote] = useState<string | null>(null);
+  const [currentUnlockedAt, setCurrentUnlockedAt] = useState<string | null>(null);
+
   const authHeaders = useMemo(
     () => ({
       'Content-Type': 'application/json',
@@ -394,6 +412,8 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
     setSignatoryPhone(formatPhoneDisplay(defaultLeadershipPhone, '404-910-3194'));
     setSignatoryEmail(defaultLeadershipEmail || 'candsh@cashgroupproperties.com');
     setCompanyAddress(resolvedDefaultCompanyAddress);
+    setCurrentUnlockReasonNote(null);
+    setCurrentUnlockedAt(null);
     setFeedback(null);
   };
 
@@ -427,8 +447,60 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
     setSignatoryPhone(doc.signatoryPhone || formatPhoneDisplay(defaultLeadershipPhone, '404-910-3194'));
     setSignatoryEmail(doc.signatoryEmail || defaultLeadershipEmail || 'candsh@cashgroupproperties.com');
     setCompanyAddress((doc.companyAddress || '').trim() || resolvedDefaultCompanyAddress);
+    setCurrentUnlockReasonNote(doc.lastUnlockedReason || null);
+    setCurrentUnlockedAt(doc.lastUnlockedAt || null);
     setSubTab('studio');
     setFeedback(null);
+  };
+
+  const openUnlockModal = (docTarget?: PropertyManagerOfferDoc) => {
+    const resolved =
+      docTarget ||
+      documents.find((d) => d.id === editingId) ||
+      buildCurrentPayload();
+    if (!resolved.id) {
+      setFeedback({ type: 'error', text: 'Only saved finalized documents need to be unlocked.' });
+      return;
+    }
+    setUnlockModalDoc(resolved);
+    setUnlockReason('');
+    setUnlockError(null);
+  };
+
+  const handleConfirmUnlock = async () => {
+    if (!unlockModalDoc?.id) return;
+    const trimmedReason = unlockReason.trim();
+    if (trimmedReason.length < 5) {
+      setUnlockError('Please enter a brief reason (at least 5 characters) explaining why this document is being unlocked.');
+      return;
+    }
+
+    setUnlocking(true);
+    setUnlockError(null);
+    try {
+      const res = await fetch(`/api/offer-letters/${encodeURIComponent(unlockModalDoc.id)}/unlock`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({ reason: trimmedReason }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.success) {
+        throw new Error(data?.error || 'Failed to unlock finalized document.');
+      }
+      const unlocked: PropertyManagerOfferDoc = data.document;
+      setDocuments((prev) => [unlocked, ...prev.filter((d) => d.id !== unlocked.id)]);
+      loadIntoForm(unlocked);
+      setUnlockModalDoc(null);
+      setUnlockReason('');
+      setFeedback({
+        type: 'success',
+        text: `Unlocked ${unlocked.documentType === 'offer_letter' ? 'Offer Letter' : 'Employment Document'} (${unlocked.referenceNumber}) back to Draft so you can edit the Offer Number / Name or other details. Recorded reason: "${trimmedReason}"`,
+      });
+    } catch (err: any) {
+      setUnlockError(err.message || 'Unable to unlock document.');
+    } finally {
+      setUnlocking(false);
+    }
   };
 
   const buildCurrentPayload = (overrideStatus?: 'draft' | 'issued'): PropertyManagerOfferDoc => {
@@ -1111,7 +1183,7 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
                           : 'bg-white border-slate-300 text-slate-900 focus:ring-2 focus:ring-indigo-500'
                       )}
                     />
-                    {!isFinalized && (
+                    {!isFinalized ? (
                       <button
                         type="button"
                         onClick={() => setReferenceNumber(generateReferenceNumber(documentType))}
@@ -1120,13 +1192,33 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
                       >
                         <RefreshCw size={12} /> Auto
                       </button>
+                    ) : (
+                      editingId && (
+                        <button
+                          type="button"
+                          onClick={() => openUnlockModal()}
+                          title="Unlock finalized document with reason to edit Offer Number / Name"
+                          className="px-2.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 text-[11px] font-extrabold flex items-center gap-1 shrink-0 cursor-pointer"
+                        >
+                          <Unlock size={12} /> Unlock
+                        </button>
+                      )
                     )}
                   </div>
                   <p className="text-[10px] text-slate-500 mt-1">
                     {isFinalized
-                      ? 'This document has been finalized. Its Offer Number / Name is locked for audit integrity.'
+                      ? 'This document is finalized and locked. Click Unlock (with a reason) if you need to edit the Offer Number / Name.'
                       : 'Customize the Offer Number or Name before finalizing. Once finalized & issued, it locks automatically.'}
                   </p>
+                  {currentUnlockReasonNote && (
+                    <div className="mt-2 px-2.5 py-1.5 rounded-lg bg-amber-50/80 border border-amber-200 text-[10px] text-amber-900">
+                      <span className="font-extrabold">Last Unlocked</span>
+                      {currentUnlockedAt
+                        ? ` (${new Date(currentUnlockedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })})`
+                        : ''}
+                      : {currentUnlockReasonNote}
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -1538,6 +1630,17 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
                       Save Draft
                     </button>
                   )}
+                  {isFinalized && editingId && (
+                    <button
+                      type="button"
+                      onClick={() => openUnlockModal()}
+                      disabled={saving}
+                      className="px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    >
+                      <Unlock size={13} />
+                      Unlock to Edit
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => handleSave('issued')}
@@ -1873,10 +1976,25 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
                             })}
                           </span>
                         )}
+                        {doc.lastUnlockedReason && (
+                          <span className="text-amber-700 font-semibold">
+                            Unlocked: &ldquo;{doc.lastUnlockedReason}&rdquo;
+                          </span>
+                        )}
                       </div>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {doc.status === 'issued' && (
+                        <button
+                          type="button"
+                          onClick={() => openUnlockModal(doc)}
+                          className="px-3 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-800 text-xs font-extrabold flex items-center gap-1 cursor-pointer"
+                          title="Unlock finalized document with reason"
+                        >
+                          <Unlock size={12} /> Unlock
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => loadIntoForm(doc)}
@@ -2006,6 +2124,113 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
                 >
                   {sendingEmail ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}
                   {sendingEmail ? 'Sending PDF...' : 'Send Email with PDF'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Unlock Finalized Document Modal (Requires Audit Reason) */}
+      {unlockModalDoc && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl border border-amber-200 shadow-2xl max-w-lg w-full overflow-hidden">
+            <div className="bg-amber-700 text-white px-6 py-4 flex items-center justify-between border-b-2 border-amber-400">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-white/15 flex items-center justify-center">
+                  <Unlock size={18} />
+                </div>
+                <div>
+                  <h3 className="text-base font-extrabold">
+                    Unlock Finalized{' '}
+                    {unlockModalDoc.documentType === 'offer_letter' ? 'Offer Letter' : 'Employment Document'}
+                  </h3>
+                  <p className="text-[11px] text-amber-100 mt-0.5">
+                    {unlockModalDoc.referenceNumber} &bull; {unlockModalDoc.fullLegalName}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setUnlockModalDoc(null)}
+                className="p-1.5 rounded-lg hover:bg-white/10 text-amber-100 cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="p-6 space-y-4">
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Unlocking returns this finalized document to <strong>Draft</strong> status so you can edit the{' '}
+                <strong>Offer Number / Name</strong> and any other terms before re-finalizing. Your reason is recorded
+                in the internal Admin audit history (never shown on the PDF).
+              </p>
+
+              <div>
+                <span className="block text-[10px] font-extrabold uppercase tracking-wider text-slate-500 mb-1.5">
+                  Quick Reasons
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    'Need to change date in Offer Number',
+                    'Update Offer Number / Name',
+                    'Correct Property Manager legal name or dates',
+                    'Adjust offered rate of pay or terms',
+                  ].map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => {
+                        setUnlockReason(preset);
+                        setUnlockError(null);
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-[11px] font-bold transition-colors cursor-pointer"
+                    >
+                      {preset}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Reason for Unlocking <span className="text-rose-600">*</span>
+                </label>
+                <textarea
+                  rows={3}
+                  value={unlockReason}
+                  onChange={(e) => {
+                    setUnlockReason(e.target.value);
+                    if (unlockError) setUnlockError(null);
+                  }}
+                  maxLength={500}
+                  placeholder="e.g., Need to change date in offer number before resending to Property Manager..."
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs focus:outline-none focus:ring-2 focus:ring-amber-500"
+                />
+                {unlockError && (
+                  <p className="text-[11px] font-semibold text-rose-600 mt-1 flex items-center gap-1">
+                    <AlertCircle size={12} /> {unlockError}
+                  </p>
+                )}
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setUnlockModalDoc(null)}
+                  disabled={unlocking}
+                  className="px-4 py-2 rounded-xl border border-slate-300 text-slate-700 text-xs font-bold hover:bg-slate-50 cursor-pointer disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmUnlock}
+                  disabled={unlocking}
+                  className="px-5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  {unlocking ? <Loader2 size={14} className="animate-spin" /> : <Unlock size={14} />}
+                  {unlocking ? 'Unlocking...' : 'Confirm Unlock to Draft'}
                 </button>
               </div>
             </div>
