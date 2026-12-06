@@ -45,6 +45,7 @@ export interface PropertyManagerOfferDoc {
   status: 'draft' | 'issued';
   documentDate: string;
   expirationDate: string;
+  offerAcceptedDate?: string;
   propertyManagerId: string;
   fullLegalName: string;
   managerEmail: string;
@@ -55,6 +56,7 @@ export interface PropertyManagerOfferDoc {
   employmentClassification: string;
   assignedPropertyName: string;
   startDate: string;
+  agreementEndDate?: string;
   workSchedule: string;
   payRateAmount: number;
   payRateUnit: PayRateUnit;
@@ -231,6 +233,7 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
   const [status, setStatus] = useState<'draft' | 'issued'>('draft');
   const [documentDate, setDocumentDate] = useState<string>(() => getTodayIso());
   const [expirationDate, setExpirationDate] = useState<string>(() => getDateOffsetIso(7));
+  const [offerAcceptedDate, setOfferAcceptedDate] = useState<string>(() => getTodayIso());
 
   const [propertyManagerId, setPropertyManagerId] = useState<string>('');
   const [fullLegalName, setFullLegalName] = useState<string>('');
@@ -243,6 +246,7 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
   const [employmentClassification, setEmploymentClassification] = useState<string>(CLASSIFICATION_OPTIONS[0]);
   const [assignedPropertyName, setAssignedPropertyName] = useState<string>('All Managed Properties (Portfolio-Wide)');
   const [startDate, setStartDate] = useState<string>(() => getDateOffsetIso(14));
+  const [agreementEndDate, setAgreementEndDate] = useState<string>(() => getDateOffsetIso(379));
   const [workSchedule, setWorkSchedule] = useState<string>('Full-Time · Flexible On-Call Hospitality Coverage');
 
   const [payRateInput, setPayRateInput] = useState<string>('28.00');
@@ -367,6 +371,7 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
     setStatus('draft');
     setDocumentDate(getTodayIso());
     setExpirationDate(getDateOffsetIso(7));
+    setOfferAcceptedDate(getTodayIso());
     setPropertyManagerId('');
     setFullLegalName('');
     setManagerEmail('');
@@ -377,6 +382,7 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
     setEmploymentClassification(CLASSIFICATION_OPTIONS[0]);
     setAssignedPropertyName('All Managed Properties (Portfolio-Wide)');
     setStartDate(getDateOffsetIso(14));
+    setAgreementEndDate(getDateOffsetIso(379));
     setWorkSchedule('Full-Time · Flexible On-Call Hospitality Coverage');
     setPayRateInput('28.00');
     setPayRateUnit('hourly');
@@ -398,6 +404,7 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
     setStatus(doc.status);
     setDocumentDate(doc.documentDate || getTodayIso());
     setExpirationDate(doc.expirationDate || getDateOffsetIso(7));
+    setOfferAcceptedDate(doc.offerAcceptedDate || doc.documentDate || getTodayIso());
     setPropertyManagerId(doc.propertyManagerId || '');
     setFullLegalName(doc.fullLegalName || '');
     setManagerEmail(doc.managerEmail || '');
@@ -408,6 +415,7 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
     setEmploymentClassification(doc.employmentClassification || CLASSIFICATION_OPTIONS[0]);
     setAssignedPropertyName(doc.assignedPropertyName || 'All Managed Properties (Portfolio-Wide)');
     setStartDate(doc.startDate || getDateOffsetIso(14));
+    setAgreementEndDate(doc.agreementEndDate || getDateOffsetIso(379));
     setWorkSchedule(doc.workSchedule || '');
     setPayRateInput(String(doc.payRateAmount ?? ''));
     setPayRateUnit(doc.payRateUnit || 'hourly');
@@ -432,6 +440,7 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
       status: overrideStatus || status,
       documentDate,
       expirationDate,
+      offerAcceptedDate,
       propertyManagerId,
       fullLegalName: fullLegalName.trim(),
       managerEmail: managerEmail.trim(),
@@ -442,6 +451,7 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
       employmentClassification,
       assignedPropertyName,
       startDate,
+      agreementEndDate,
       workSchedule: workSchedule.trim(),
       payRateAmount: isFinite(parsedRate) ? parsedRate : 0,
       payRateUnit,
@@ -465,6 +475,17 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
     }
     if (!payload.jobTitle) {
       return 'Please enter a Position / Job Title.';
+    }
+    if (payload.documentType === 'employment_document') {
+      if (!payload.offerAcceptedDate) {
+        return 'Please enter the Date the Offer was accepted.';
+      }
+      if (!payload.startDate || !payload.agreementEndDate) {
+        return 'Please enter both the Current Employment Agreement Start Date and End Date.';
+      }
+      if (payload.agreementEndDate < payload.startDate) {
+        return 'Employment Agreement End Date must be on or after the Start Date.';
+      }
     }
     return null;
   };
@@ -707,7 +728,7 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
           ${
             isOffer
               ? `C&amp;SH Group Properties, LLC is pleased to extend this formal Offer of Employment to <strong>${escapeHtmlClient(target.fullLegalName)}</strong> for the position of <strong>${escapeHtmlClient(target.jobTitle)}</strong>, assigned to <strong>${escapeHtmlClient(target.assignedPropertyName)}</strong>, commencing on <strong>${escapeHtmlClient(formatReadableDate(target.startDate))}</strong>. Below are the official terms of your appointment and offered rate of pay.`
-              : `This official Employment Document confirms the appointment, engagement terms, and compensation offered by C&amp;SH Group Properties, LLC to <strong>${escapeHtmlClient(target.fullLegalName)}</strong> in the role of <strong>${escapeHtmlClient(target.jobTitle)}</strong>, assigned to <strong>${escapeHtmlClient(target.assignedPropertyName)}</strong>, effective <strong>${escapeHtmlClient(formatReadableDate(target.startDate))}</strong>.`
+              : `Thank you for accepting our Offer of Employment on <strong>${escapeHtmlClient(target.offerAcceptedDate ? formatReadableDate(target.offerAcceptedDate) : '[Offer Acceptance Date]')}</strong>. This official Employment Document confirms your appointment, offered rate of pay, and the date terms of your Current Employment Agreement with C&amp;SH Group Properties, LLC in the role of <strong>${escapeHtmlClient(target.jobTitle)}</strong>, assigned to <strong>${escapeHtmlClient(target.assignedPropertyName)}</strong>, effective from <strong>${escapeHtmlClient(formatReadableDate(target.startDate))}</strong> to <strong>${escapeHtmlClient(target.agreementEndDate ? formatReadableDate(target.agreementEndDate) : '[End Date]')}</strong>.`
           }
         </p>
       </div>
@@ -723,7 +744,12 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
           <div class="comp-item"><span class="comp-lbl">Position / Title:</span><span class="comp-val">${escapeHtmlClient(target.jobTitle)}</span></div>
           <div class="comp-item"><span class="comp-lbl">Pay Schedule:</span><span class="comp-val">${escapeHtmlClient(target.paySchedule)}</span></div>
           <div class="comp-item"><span class="comp-lbl">Assigned Property:</span><span class="comp-val">${escapeHtmlClient(target.assignedPropertyName)}</span></div>
-          <div class="comp-item"><span class="comp-lbl">Effective Start Date:</span><span class="comp-val">${escapeHtmlClient(formatReadableDate(target.startDate))}</span></div>
+          ${
+            isOffer
+              ? `<div class="comp-item"><span class="comp-lbl">Effective Start Date:</span><span class="comp-val">${escapeHtmlClient(formatReadableDate(target.startDate))}</span></div>`
+              : `<div class="comp-item"><span class="comp-lbl">Offer Accepted Date:</span><span class="comp-val">${escapeHtmlClient(target.offerAcceptedDate ? formatReadableDate(target.offerAcceptedDate) : '—')}</span></div>
+                 <div class="comp-item full"><span class="comp-lbl">Agreement Term:</span><span class="comp-val">${escapeHtmlClient(formatReadableDate(target.startDate))} &nbsp;to&nbsp; ${escapeHtmlClient(target.agreementEndDate ? formatReadableDate(target.agreementEndDate) : '—')}</span></div>`
+          }
           ${target.workSchedule ? `<div class="comp-item full"><span class="comp-lbl">Work Schedule:</span><span class="comp-val">${escapeHtmlClient(target.workSchedule)}</span></div>` : ''}
           ${target.bonusAndBenefits ? `<div class="comp-item full"><span class="comp-lbl">Bonus &amp; Benefits:</span><span class="comp-val">${escapeHtmlClient(target.bonusAndBenefits)}</span></div>` : ''}
         </div>
@@ -1340,26 +1366,26 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-600 mb-1">Start / Effective Date</label>
-                    <input
-                      type="date"
-                      value={startDate}
-                      onChange={(e) => setStartDate(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-600 mb-1">Document Date</label>
-                    <input
-                      type="date"
-                      value={documentDate}
-                      onChange={(e) => setDocumentDate(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                    />
-                  </div>
-                  {documentType === 'offer_letter' && (
+                {documentType === 'offer_letter' ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-600 mb-1">Start / Effective Date</label>
+                      <input
+                        type="date"
+                        value={startDate}
+                        onChange={(e) => setStartDate(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-600 mb-1">Document Date</label>
+                      <input
+                        type="date"
+                        value={documentDate}
+                        onChange={(e) => setDocumentDate(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                      />
+                    </div>
                     <div>
                       <label className="block text-[11px] font-bold text-slate-600 mb-1">Offer Expires On</label>
                       <input
@@ -1369,8 +1395,58 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
                         className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500"
                       />
                     </div>
-                  )}
-                </div>
+                  </div>
+                ) : (
+                  <div className="p-3.5 rounded-xl bg-indigo-50/50 border border-indigo-200/80 space-y-3">
+                    <p className="text-[11px] font-extrabold uppercase tracking-wider text-indigo-900">
+                      Offer Acceptance &amp; Current Employment Agreement Term
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                          Date Offer Was Accepted <span className="text-rose-600">*</span>
+                        </label>
+                        <input
+                          type="date"
+                          value={offerAcceptedDate}
+                          onChange={(e) => setOfferAcceptedDate(e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl border border-indigo-300 bg-white text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-700 mb-1">Document Date</label>
+                        <input
+                          type="date"
+                          value={documentDate}
+                          onChange={(e) => setDocumentDate(e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                          Agreement Start Date <span className="text-rose-600">*</span>
+                        </label>
+                        <input
+                          type="date"
+                          value={startDate}
+                          onChange={(e) => setStartDate(e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl border border-indigo-300 bg-white text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                          Agreement End Date <span className="text-rose-600">*</span>
+                        </label>
+                        <input
+                          type="date"
+                          value={agreementEndDate}
+                          onChange={(e) => setAgreementEndDate(e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl border border-indigo-300 bg-white text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
 
                 <div>
                   <label className="block text-[11px] font-bold text-slate-600 mb-1">
@@ -1566,12 +1642,19 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
                       </>
                     ) : (
                       <>
-                        This official Employment Document formally confirms the engagement, position, and compensation
-                        agreement between C&amp;SH Group Properties, LLC and{' '}
-                        <strong>{fullLegalName.trim() || '[Full Legal Name]'}</strong> serving as{' '}
+                        Thank you for accepting our Offer of Employment on{' '}
+                        <strong>
+                          {offerAcceptedDate ? formatReadableDate(offerAcceptedDate) : '[Offer Acceptance Date]'}
+                        </strong>
+                        . This official Employment Document confirms your appointment, offered rate of pay, and the date
+                        terms of your Current Employment Agreement with C&amp;SH Group Properties, LLC serving as{' '}
                         <strong>{jobTitle || 'Property Manager'}</strong> for{' '}
-                        <strong>{assignedPropertyName}</strong>, effective{' '}
-                        <strong>{formatReadableDate(startDate)}</strong>.
+                        <strong>{assignedPropertyName}</strong>, from{' '}
+                        <strong>{formatReadableDate(startDate)}</strong> to{' '}
+                        <strong>
+                          {agreementEndDate ? formatReadableDate(agreementEndDate) : '[Agreement End Date]'}
+                        </strong>
+                        .
                       </>
                     )}
                   </p>
@@ -1602,10 +1685,28 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
                         <span className="text-slate-500">Assigned Property:</span>{' '}
                         <strong className="text-slate-900">{assignedPropertyName}</strong>
                       </div>
-                      <div>
-                        <span className="text-slate-500">Start Date:</span>{' '}
-                        <strong className="text-slate-900">{formatReadableDate(startDate)}</strong>
-                      </div>
+                      {documentType === 'offer_letter' ? (
+                        <div>
+                          <span className="text-slate-500">Start Date:</span>{' '}
+                          <strong className="text-slate-900">{formatReadableDate(startDate)}</strong>
+                        </div>
+                      ) : (
+                        <>
+                          <div>
+                            <span className="text-slate-500">Offer Accepted Date:</span>{' '}
+                            <strong className="text-slate-900">
+                              {offerAcceptedDate ? formatReadableDate(offerAcceptedDate) : '—'}
+                            </strong>
+                          </div>
+                          <div className="sm:col-span-2">
+                            <span className="text-slate-500">Current Employment Agreement Term:</span>{' '}
+                            <strong className="text-slate-900">
+                              {formatReadableDate(startDate)} to{' '}
+                              {agreementEndDate ? formatReadableDate(agreementEndDate) : '—'}
+                            </strong>
+                          </div>
+                        </>
+                      )}
                       {workSchedule && (
                         <div className="sm:col-span-2">
                           <span className="text-slate-500">Schedule:</span>{' '}

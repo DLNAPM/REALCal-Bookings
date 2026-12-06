@@ -8813,6 +8813,7 @@ async function startServer() {
       status,
       documentDate: cleanDate(raw.documentDate, new Date().toISOString().split("T")[0]),
       expirationDate: cleanDate(raw.expirationDate, ""),
+      offerAcceptedDate: cleanDate(raw.offerAcceptedDate, existing?.offerAcceptedDate || ""),
       propertyManagerId: String(raw.propertyManagerId || "").trim().slice(0, 128),
       fullLegalName: String(raw.fullLegalName || "").trim().slice(0, 140),
       managerEmail: String(raw.managerEmail || "").trim().slice(0, 200),
@@ -8823,6 +8824,7 @@ async function startServer() {
       employmentClassification: String(raw.employmentClassification || "Full-Time Employee (W-2)").trim().slice(0, 80),
       assignedPropertyName: String(raw.assignedPropertyName || "All Managed Properties (Portfolio-Wide)").trim().slice(0, 140),
       startDate: cleanDate(raw.startDate, new Date().toISOString().split("T")[0]),
+      agreementEndDate: cleanDate(raw.agreementEndDate, existing?.agreementEndDate || ""),
       workSchedule: String(raw.workSchedule || "").trim().slice(0, 160),
       payRateAmount: isFinite(payRateAmount) && payRateAmount > 0 ? payRateAmount : 0,
       payRateUnit,
@@ -8850,6 +8852,12 @@ async function startServer() {
         const docDateFormatted = formatOfferDateServer(docData.documentDate);
         const startDateFormatted = formatOfferDateServer(docData.startDate);
         const expDateFormatted = docData.expirationDate ? formatOfferDateServer(docData.expirationDate) : "";
+        const offerAcceptedFormatted = docData.offerAcceptedDate
+          ? formatOfferDateServer(docData.offerAcceptedDate)
+          : docDateFormatted;
+        const agreementEndFormatted = docData.agreementEndDate
+          ? formatOfferDateServer(docData.agreementEndDate)
+          : "Ongoing";
 
         // 1-Page Executive Margins: 0.5in left/right (36pt), compact top/bottom so all sections & footer fit on strictly 1 Letter page (612 x 792pt)
         const LEFT = 36;
@@ -8970,7 +8978,7 @@ async function startServer() {
 
         const openingBody = isOffer
           ? `C&SH Group Properties, LLC is pleased to extend this formal Offer of Employment to ${docData.fullLegalName} for the position of ${docData.jobTitle}, assigned to ${docData.assignedPropertyName}, with an anticipated start date of ${startDateFormatted}. Below are the official terms of your appointment and offered rate of pay.`
-          : `This official Employment Document formally verifies and confirms the employment engagement and offered rate of pay between C&SH Group Properties, LLC and ${docData.fullLegalName} in the capacity of ${docData.jobTitle}, assigned to ${docData.assignedPropertyName}, effective ${startDateFormatted}.`;
+          : `Thank you for accepting our Offer of Employment on ${offerAcceptedFormatted}. This official Employment Document confirms your appointment, offered rate of pay, and the date terms of your Current Employment Agreement with C&SH Group Properties, LLC in the capacity of ${docData.jobTitle}, assigned to ${docData.assignedPropertyName}, from ${startDateFormatted} to ${agreementEndFormatted}.`;
 
         pdf
           .fillColor("#1e293b")
@@ -8988,9 +8996,14 @@ async function startServer() {
         const rightColItems: [string, string][] = [
           ["Classification", docData.employmentClassification],
           ["Pay Schedule", docData.paySchedule],
-          ["Effective Start Date", startDateFormatted],
+          isOffer
+            ? ["Effective Start Date", startDateFormatted]
+            : ["Offer Accepted", offerAcceptedFormatted],
         ];
         const fullWidthExtras: [string, string][] = [];
+        if (!isOffer) {
+          fullWidthExtras.push(["Agreement Term", `${startDateFormatted} to ${agreementEndFormatted}`]);
+        }
         if (docData.workSchedule) fullWidthExtras.push(["Work Schedule", docData.workSchedule]);
         if (docData.bonusAndBenefits) fullWidthExtras.push(["Bonus & Benefits", docData.bonusAndBenefits]);
 
@@ -9336,15 +9349,28 @@ async function startServer() {
       const payFormatted = formatOfferPayRateServer(targetDoc.payRateAmount, targetDoc.payRateUnit);
 
       const subject = `C&SH Group Properties, LLC — Official ${docTypeLabel} (${targetDoc.fullLegalName})`;
+      const isOfferEmail = targetDoc.documentType === "offer_letter";
+      const offerAcceptedStr = targetDoc.offerAcceptedDate
+        ? formatOfferDateServer(targetDoc.offerAcceptedDate)
+        : formatOfferDateServer(targetDoc.documentDate);
+      const agreementStartStr = formatOfferDateServer(targetDoc.startDate);
+      const agreementEndStr = targetDoc.agreementEndDate
+        ? formatOfferDateServer(targetDoc.agreementEndDate)
+        : "Ongoing";
+
       const plainText =
         `Dear ${targetDoc.fullLegalName},\n\n` +
         `${customMessage ? `${customMessage}\n\n` : ""}` +
-        `Please find attached your official ${docTypeLabel} (Ref: ${targetDoc.referenceNumber}) from C&SH Group Properties, LLC.\n\n` +
+        (isOfferEmail
+          ? `Please find attached your official ${docTypeLabel} (Ref: ${targetDoc.referenceNumber}) from C&SH Group Properties, LLC.\n\n`
+          : `Thank you for accepting our Offer of Employment on ${offerAcceptedStr}. Please find attached your official ${docTypeLabel} (Ref: ${targetDoc.referenceNumber}) confirming the terms of your Current Employment Agreement from ${agreementStartStr} to ${agreementEndStr}.\n\n`) +
         `Full Legal Name: ${targetDoc.fullLegalName}\n` +
         `Position: ${targetDoc.jobTitle}\n` +
         `Offered Rate of Pay: ${payFormatted}\n` +
         `Assigned Property: ${targetDoc.assignedPropertyName}\n` +
-        `Start Date: ${formatOfferDateServer(targetDoc.startDate)}\n\n` +
+        (isOfferEmail
+          ? `Start Date: ${agreementStartStr}\n\n`
+          : `Offer Accepted Date: ${offerAcceptedStr}\nCurrent Employment Agreement Term: ${agreementStartStr} to ${agreementEndStr}\n\n`) +
         `Sincerely,\n${targetDoc.signatoryName}\nC&SH Group Properties, LLC\n${targetDoc.companyAddress}\nE: ${targetDoc.signatoryEmail}\nP: ${targetDoc.signatoryPhone}`;
 
       const emailHtml = `
@@ -9358,7 +9384,11 @@ async function startServer() {
           <div style="padding: 24px 26px; color: #1e293b; font-size: 13.5px; line-height: 1.6;">
             <p style="margin-top: 0;">Dear <strong>${escapeMaintHtml(targetDoc.fullLegalName)}</strong>,</p>
             ${customMessage ? `<p style="background: #f8fafc; border-left: 3px solid #6366f1; padding: 10px 14px; margin: 14px 0;">${escapeMaintHtml(customMessage)}</p>` : ""}
-            <p>Please find attached your official <strong>${escapeMaintHtml(docTypeLabel)} PDF</strong> issued by C&amp;SH Group Properties, LLC.</p>
+            ${
+              isOfferEmail
+                ? `<p>Please find attached your official <strong>${escapeMaintHtml(docTypeLabel)} PDF</strong> issued by C&amp;SH Group Properties, LLC.</p>`
+                : `<p>Thank you for accepting our Offer of Employment on <strong>${escapeMaintHtml(offerAcceptedStr)}</strong>. Please find attached your official <strong>${escapeMaintHtml(docTypeLabel)} PDF</strong> confirming the terms of your Current Employment Agreement with C&amp;SH Group Properties, LLC from <strong>${escapeMaintHtml(agreementStartStr)}</strong> to <strong>${escapeMaintHtml(agreementEndStr)}</strong>.</p>`
+            }
             <div style="background: #eef2ff; border: 1px solid #c7d2fe; border-radius: 10px; padding: 14px 18px; margin: 18px 0;">
               <div style="font-size: 10px; text-transform: uppercase; font-weight: 800; color: #4338ca;">Offered Rate of Pay</div>
               <div style="font-size: 18px; font-weight: 900; color: #1e1b4b; margin-top: 2px;">${escapeMaintHtml(payFormatted)}</div>
@@ -9366,7 +9396,11 @@ async function startServer() {
                 <strong>Full Legal Name:</strong> ${escapeMaintHtml(targetDoc.fullLegalName)}<br/>
                 <strong>Position:</strong> ${escapeMaintHtml(targetDoc.jobTitle)} (${escapeMaintHtml(targetDoc.employmentClassification)})<br/>
                 <strong>Assigned Property:</strong> ${escapeMaintHtml(targetDoc.assignedPropertyName)}<br/>
-                <strong>Effective Start Date:</strong> ${escapeMaintHtml(formatOfferDateServer(targetDoc.startDate))}
+                ${
+                  isOfferEmail
+                    ? `<strong>Effective Start Date:</strong> ${escapeMaintHtml(agreementStartStr)}`
+                    : `<strong>Offer Accepted Date:</strong> ${escapeMaintHtml(offerAcceptedStr)}<br/><strong>Current Employment Agreement Term:</strong> ${escapeMaintHtml(agreementStartStr)} to ${escapeMaintHtml(agreementEndStr)}`
+                }
               </div>
             </div>
             <p style="margin-bottom: 0; font-size: 12.5px; color: #475569;">
