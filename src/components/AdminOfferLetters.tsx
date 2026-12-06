@@ -728,7 +728,7 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
           ${
             isOffer
               ? `C&amp;SH Group Properties, LLC is pleased to extend this formal Offer of Employment to <strong>${escapeHtmlClient(target.fullLegalName)}</strong> for the position of <strong>${escapeHtmlClient(target.jobTitle)}</strong>, assigned to <strong>${escapeHtmlClient(target.assignedPropertyName)}</strong>, commencing on <strong>${escapeHtmlClient(formatReadableDate(target.startDate))}</strong>. Below are the official terms of your appointment and offered rate of pay.`
-              : `Thank you for accepting our Offer of Employment on <strong>${escapeHtmlClient(target.offerAcceptedDate ? formatReadableDate(target.offerAcceptedDate) : '[Offer Acceptance Date]')}</strong>. This official Employment Document confirms your appointment, offered rate of pay, and the date terms of your Current Employment Agreement with C&amp;SH Group Properties, LLC in the role of <strong>${escapeHtmlClient(target.jobTitle)}</strong>, assigned to <strong>${escapeHtmlClient(target.assignedPropertyName)}</strong>, effective from <strong>${escapeHtmlClient(formatReadableDate(target.startDate))}</strong> to <strong>${escapeHtmlClient(target.agreementEndDate ? formatReadableDate(target.agreementEndDate) : '[End Date]')}</strong>.`
+              : `Thank you for accepting our Offer of Employment on <strong>${escapeHtmlClient(target.offerAcceptedDate ? formatReadableDate(target.offerAcceptedDate) : '[Offer Acceptance Date]')}</strong>. This official Employment Document confirms your appointment, offered rate of pay, and the date terms of your Current Employment Agreement with C&amp;SH Group Properties, LLC serving as <strong>${escapeHtmlClient(target.jobTitle)}</strong> for <strong>${escapeHtmlClient(target.assignedPropertyName)}</strong>, from <strong>${escapeHtmlClient(formatReadableDate(target.startDate))}</strong> to <strong>${escapeHtmlClient(target.agreementEndDate ? formatReadableDate(target.agreementEndDate) : '[End Date]')}</strong>, at which time a formal review will be conducted to determine offering an extension of services.`
           }
         </p>
       </div>
@@ -1654,7 +1654,8 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
                         <strong>
                           {agreementEndDate ? formatReadableDate(agreementEndDate) : '[Agreement End Date]'}
                         </strong>
-                        .
+                        , at which time a formal review will be conducted to determine offering an extension of
+                        services.
                       </>
                     )}
                   </p>

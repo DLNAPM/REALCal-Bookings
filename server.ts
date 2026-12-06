@@ -8978,7 +8978,7 @@ async function startServer() {
 
         const openingBody = isOffer
           ? `C&SH Group Properties, LLC is pleased to extend this formal Offer of Employment to ${docData.fullLegalName} for the position of ${docData.jobTitle}, assigned to ${docData.assignedPropertyName}, with an anticipated start date of ${startDateFormatted}. Below are the official terms of your appointment and offered rate of pay.`
-          : `Thank you for accepting our Offer of Employment on ${offerAcceptedFormatted}. This official Employment Document confirms your appointment, offered rate of pay, and the date terms of your Current Employment Agreement with C&SH Group Properties, LLC in the capacity of ${docData.jobTitle}, assigned to ${docData.assignedPropertyName}, from ${startDateFormatted} to ${agreementEndFormatted}.`;
+          : `Thank you for accepting our Offer of Employment on ${offerAcceptedFormatted}. This official Employment Document confirms your appointment, offered rate of pay, and the date terms of your Current Employment Agreement with C&SH Group Properties, LLC serving as ${docData.jobTitle} for ${docData.assignedPropertyName}, from ${startDateFormatted} to ${agreementEndFormatted}, at which time a formal review will be conducted to determine offering an extension of services.`;
 
         pdf
           .fillColor("#1e293b")
@@ -9363,7 +9363,7 @@ async function startServer() {
         `${customMessage ? `${customMessage}\n\n` : ""}` +
         (isOfferEmail
           ? `Please find attached your official ${docTypeLabel} (Ref: ${targetDoc.referenceNumber}) from C&SH Group Properties, LLC.\n\n`
-          : `Thank you for accepting our Offer of Employment on ${offerAcceptedStr}. Please find attached your official ${docTypeLabel} (Ref: ${targetDoc.referenceNumber}) confirming the terms of your Current Employment Agreement from ${agreementStartStr} to ${agreementEndStr}.\n\n`) +
+          : `Thank you for accepting our Offer of Employment on ${offerAcceptedStr}. Please find attached your official ${docTypeLabel} (Ref: ${targetDoc.referenceNumber}) confirming the terms of your Current Employment Agreement from ${agreementStartStr} to ${agreementEndStr}, at which time a formal review will be conducted to determine offering an extension of services.\n\n`) +
         `Full Legal Name: ${targetDoc.fullLegalName}\n` +
         `Position: ${targetDoc.jobTitle}\n` +
         `Offered Rate of Pay: ${payFormatted}\n` +
@@ -9387,7 +9387,7 @@ async function startServer() {
             ${
               isOfferEmail
                 ? `<p>Please find attached your official <strong>${escapeMaintHtml(docTypeLabel)} PDF</strong> issued by C&amp;SH Group Properties, LLC.</p>`
-                : `<p>Thank you for accepting our Offer of Employment on <strong>${escapeMaintHtml(offerAcceptedStr)}</strong>. Please find attached your official <strong>${escapeMaintHtml(docTypeLabel)} PDF</strong> confirming the terms of your Current Employment Agreement with C&amp;SH Group Properties, LLC from <strong>${escapeMaintHtml(agreementStartStr)}</strong> to <strong>${escapeMaintHtml(agreementEndStr)}</strong>.</p>`
+                : `<p>Thank you for accepting our Offer of Employment on <strong>${escapeMaintHtml(offerAcceptedStr)}</strong>. Please find attached your official <strong>${escapeMaintHtml(docTypeLabel)} PDF</strong> confirming the terms of your Current Employment Agreement with C&amp;SH Group Properties, LLC from <strong>${escapeMaintHtml(agreementStartStr)}</strong> to <strong>${escapeMaintHtml(agreementEndStr)}</strong>, at which time a formal review will be conducted to determine offering an extension of services.</p>`
             }
             <div style="background: #eef2ff; border: 1px solid #c7d2fe; border-radius: 10px; padding: 14px 18px; margin: 18px 0;">
               <div style="font-size: 10px; text-transform: uppercase; font-weight: 800; color: #4338ca;">Offered Rate of Pay</div>
