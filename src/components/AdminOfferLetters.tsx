@@ -29,7 +29,7 @@ import { Property, PropertyManager } from '../types';
 import { KNOWN_PROPERTY_PROFILES } from '../data/propertyLocations';
 import { cn } from '../lib/utils';
 
-export type OfferDocumentType = 'offer_letter' | 'employment_document';
+export type OfferDocumentType = 'offer_letter' | 'employment_document' | 'proof_of_employment';
 export type PayRateUnit =
   | 'hourly'
   | 'weekly'
@@ -55,6 +55,9 @@ export interface PropertyManagerOfferDoc {
   cityStateZip: string;
   jobTitle: string;
   employmentClassification: string;
+  employmentStatus?: string;
+  institutionName?: string;
+  includeCompensationInProof?: boolean;
   assignedPropertyName: string;
   startDate: string;
   agreementEndDate?: string;
@@ -154,6 +157,14 @@ const CLASSIFICATION_OPTIONS = [
   'Commission / Management Agreement',
 ];
 
+const EMPLOYMENT_STATUS_OPTIONS = [
+  'Active / Currently Employed',
+  'Active Contractor / Under Contract',
+  'Part-Time / Active Staff',
+  'Former Employee / Completed Term',
+  'Leave of Absence',
+];
+
 const PAY_SCHEDULE_OPTIONS = [
   'Bi-Weekly (Every Two Weeks)',
   'Semi-Monthly (1st & 15th)',
@@ -168,6 +179,31 @@ const DEFAULT_PM_DUTIES = [
   'Manage guest communications promptly and uphold C&SH Group Properties quality, safety, and quiet-hours standards.',
   'Maintain accurate occupancy, incident, and property condition reporting in the Admin Portal.',
 ].join('\n');
+
+function getDocumentTypeMeta(docType: OfferDocumentType) {
+  if (docType === 'proof_of_employment') {
+    return {
+      label: 'Proof of Employment',
+      heading: 'OFFICIAL PROOF OF EMPLOYMENT',
+      filePrefix: 'Proof-of-Employment',
+      refPrefix: 'POE',
+    };
+  }
+  if (docType === 'employment_document') {
+    return {
+      label: 'Employment Document',
+      heading: 'OFFICIAL EMPLOYMENT DOCUMENT',
+      filePrefix: 'Employment-Document',
+      refPrefix: 'EMP',
+    };
+  }
+  return {
+    label: 'Offer Letter',
+    heading: 'OFFICIAL OFFER OF EMPLOYMENT',
+    filePrefix: 'Offer-Letter',
+    refPrefix: 'OFFER',
+  };
+}
 
 export function formatOfferedPayRate(amount: number, unit: PayRateUnit): string {
   const numeric = Number(amount);
@@ -209,7 +245,7 @@ function getDateOffsetIso(daysFromToday: number): string {
 function generateReferenceNumber(docType: OfferDocumentType): string {
   const year = new Date().getFullYear();
   const num = Math.floor(100000 + Math.random() * 900000);
-  return `${docType === 'offer_letter' ? 'OFFER' : 'EMP'}-${year}-${num}`;
+  return `${getDocumentTypeMeta(docType).refPrefix}-${year}-${num}`;
 }
 
 function escapeHtmlClient(str: string): string {
@@ -254,6 +290,9 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
 
   const [jobTitle, setJobTitle] = useState<string>('Property Manager');
   const [employmentClassification, setEmploymentClassification] = useState<string>(CLASSIFICATION_OPTIONS[0]);
+  const [employmentStatus, setEmploymentStatus] = useState<string>(EMPLOYMENT_STATUS_OPTIONS[0]);
+  const [institutionName, setInstitutionName] = useState<string>('');
+  const [includeCompensationInProof, setIncludeCompensationInProof] = useState<boolean>(false);
   const [assignedPropertyName, setAssignedPropertyName] = useState<string>('All Managed Properties (Portfolio-Wide)');
   const [startDate, setStartDate] = useState<string>(() => getDateOffsetIso(14));
   const [agreementEndDate, setAgreementEndDate] = useState<string>(() => getDateOffsetIso(379));
@@ -377,8 +416,14 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
 
   const handleDocumentTypeChange = (nextType: OfferDocumentType) => {
     setDocumentType(nextType);
-    if (!editingId && !isFinalized && /^(OFFER|EMP)-\d{4}-\d{6}$/.test(referenceNumber.trim())) {
+    if (!editingId && !isFinalized && /^(OFFER|EMP|POE)-\d{4}-\d{6}$/.test(referenceNumber.trim())) {
       setReferenceNumber(generateReferenceNumber(nextType));
+    }
+    if (!editingId && nextType === 'proof_of_employment') {
+      // Contract end date is optional for Proof of Employment; clear default future date unless user sets one
+      setAgreementEndDate('');
+    } else if (!editingId && nextType === 'employment_document' && !agreementEndDate) {
+      setAgreementEndDate(getDateOffsetIso(379));
     }
   };
 
@@ -398,9 +443,12 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
     setCityStateZip('');
     setJobTitle('Property Manager');
     setEmploymentClassification(CLASSIFICATION_OPTIONS[0]);
+    setEmploymentStatus(EMPLOYMENT_STATUS_OPTIONS[0]);
+    setInstitutionName('');
+    setIncludeCompensationInProof(false);
     setAssignedPropertyName('All Managed Properties (Portfolio-Wide)');
-    setStartDate(getDateOffsetIso(14));
-    setAgreementEndDate(getDateOffsetIso(379));
+    setStartDate(nextType === 'proof_of_employment' ? getTodayIso() : getDateOffsetIso(14));
+    setAgreementEndDate(nextType === 'proof_of_employment' ? '' : getDateOffsetIso(379));
     setWorkSchedule('Full-Time · Flexible On-Call Hospitality Coverage');
     setPayRateInput('28.00');
     setPayRateUnit('hourly');
@@ -433,11 +481,20 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
     setCityStateZip(doc.cityStateZip || '');
     setJobTitle(doc.jobTitle || 'Property Manager');
     setEmploymentClassification(doc.employmentClassification || CLASSIFICATION_OPTIONS[0]);
+    setEmploymentStatus(doc.employmentStatus || EMPLOYMENT_STATUS_OPTIONS[0]);
+    setInstitutionName(doc.institutionName || '');
+    setIncludeCompensationInProof(Boolean(doc.includeCompensationInProof));
     setAssignedPropertyName(doc.assignedPropertyName || 'All Managed Properties (Portfolio-Wide)');
     setStartDate(doc.startDate || getDateOffsetIso(14));
-    setAgreementEndDate(doc.agreementEndDate || getDateOffsetIso(379));
+    setAgreementEndDate(
+      doc.agreementEndDate !== undefined
+        ? doc.agreementEndDate
+        : doc.documentType === 'proof_of_employment'
+        ? ''
+        : getDateOffsetIso(379)
+    );
     setWorkSchedule(doc.workSchedule || '');
-    setPayRateInput(String(doc.payRateAmount ?? ''));
+    setPayRateInput(doc.payRateAmount ? String(doc.payRateAmount) : '');
     setPayRateUnit(doc.payRateUnit || 'hourly');
     setPaySchedule(doc.paySchedule || PAY_SCHEDULE_OPTIONS[0]);
     setBonusAndBenefits(doc.bonusAndBenefits || '');
@@ -494,7 +551,7 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
       setUnlockReason('');
       setFeedback({
         type: 'success',
-        text: `Unlocked ${unlocked.documentType === 'offer_letter' ? 'Offer Letter' : 'Employment Document'} (${unlocked.referenceNumber}) back to Draft so you can edit the Offer Number / Name or other details. Recorded reason: "${trimmedReason}"`,
+        text: `Unlocked ${getDocumentTypeMeta(unlocked.documentType).label} (${unlocked.referenceNumber}) back to Draft so you can edit the Document Number / Name or other details. Recorded reason: "${trimmedReason}"`,
       });
     } catch (err: any) {
       setUnlockError(err.message || 'Unable to unlock document.');
@@ -521,6 +578,9 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
       cityStateZip: cityStateZip.trim(),
       jobTitle: jobTitle.trim() || 'Property Manager',
       employmentClassification,
+      employmentStatus,
+      institutionName: institutionName.trim(),
+      includeCompensationInProof,
       assignedPropertyName,
       startDate,
       agreementEndDate,
@@ -540,9 +600,12 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
 
   const validatePayload = (payload: PropertyManagerOfferDoc): string | null => {
     if (!payload.fullLegalName || payload.fullLegalName.trim().length < 2) {
-      return 'Please select a Property Manager and enter their Full Legal Name.';
+      return payload.documentType === 'proof_of_employment'
+        ? 'Please select a Property Manager or enter the Staff Member\'s Full Legal Name.'
+        : 'Please select a Property Manager and enter their Full Legal Name.';
     }
-    if (!payload.payRateAmount || payload.payRateAmount <= 0) {
+    const needsPayRate = payload.documentType !== 'proof_of_employment' || Boolean(payload.includeCompensationInProof);
+    if (needsPayRate && (!payload.payRateAmount || payload.payRateAmount <= 0)) {
       return 'Please enter a valid offered Rate of Pay greater than 0.';
     }
     if (!payload.jobTitle) {
@@ -557,6 +620,14 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
       }
       if (payload.agreementEndDate < payload.startDate) {
         return 'Employment Agreement End Date must be on or after the Start Date.';
+      }
+    }
+    if (payload.documentType === 'proof_of_employment') {
+      if (!payload.startDate) {
+        return 'Please enter the Hiring Date for this Proof of Employment.';
+      }
+      if (payload.agreementEndDate && payload.agreementEndDate < payload.startDate) {
+        return 'Employment / Contract End Date must be on or after the Hiring Date.';
       }
     }
     return null;
@@ -591,7 +662,7 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
         type: 'success',
         text:
           targetStatus === 'issued'
-            ? `${saved.documentType === 'offer_letter' ? 'Offer Letter' : 'Employment Document'} (${saved.referenceNumber}) finalized for ${saved.fullLegalName}. Ready to download PDF or email.`
+            ? `${getDocumentTypeMeta(saved.documentType).label} (${saved.referenceNumber}) finalized for ${saved.fullLegalName}. Ready to download PDF or email.`
             : `Draft saved (${saved.referenceNumber}) for ${saved.fullLegalName}.`,
       });
       return saved;
@@ -625,13 +696,13 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
       }
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
+      const docMeta = getDocumentTypeMeta(target.documentType);
       const safeName = target.fullLegalName.replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '');
-      const safeRef = (target.referenceNumber || 'OFFER')
+      const safeRef = (target.referenceNumber || docMeta.refPrefix)
         .replace(/[^a-zA-Z0-9_-]+/g, '-')
         .replace(/^-|-$/g, '')
-        .slice(0, 40) || 'OFFER';
-      const prefix = target.documentType === 'offer_letter' ? 'Offer-Letter' : 'Employment-Document';
-      const filename = `${prefix}-${safeName || 'Property-Manager'}-${safeRef}.pdf`;
+        .slice(0, 40) || docMeta.refPrefix;
+      const filename = `${docMeta.filePrefix}-${safeName || 'Staff'}-${safeRef}.pdf`;
       const a = document.createElement('a');
       a.href = url;
       a.download = filename;
@@ -641,7 +712,10 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
       setTimeout(() => URL.revokeObjectURL(url), 5000);
       setFeedback({
         type: 'success',
-        text: `Downloaded official PDF (${filename}) containing ${target.fullLegalName}'s full legal name and offered rate of pay (${formatOfferedPayRate(target.payRateAmount, target.payRateUnit)}).`,
+        text:
+          target.documentType === 'proof_of_employment'
+            ? `Downloaded official Proof of Employment PDF (${filename}) for ${target.fullLegalName} (${target.jobTitle}).`
+            : `Downloaded official PDF (${filename}) containing ${target.fullLegalName}'s full legal name and offered rate of pay (${formatOfferedPayRate(target.payRateAmount, target.payRateUnit)}).`,
       });
     } catch (err: any) {
       setFeedback({ type: 'error', text: err.message || 'Failed to download PDF.' });
@@ -659,18 +733,32 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
     }
     const payFormatted = formatOfferedPayRate(target.payRateAmount, target.payRateUnit);
     const isOffer = target.documentType === 'offer_letter';
-    const docHeading = isOffer ? 'OFFICIAL OFFER OF EMPLOYMENT' : 'OFFICIAL EMPLOYMENT & COMPENSATION DOCUMENT';
+    const isProof = target.documentType === 'proof_of_employment';
+    const showProofComp = Boolean(target.includeCompensationInProof) && target.payRateAmount > 0;
+    const docHeading = getDocumentTypeMeta(target.documentType).heading;
+    const empStatus = (target.employmentStatus || EMPLOYMENT_STATUS_OPTIONS[0]).trim();
+    const instName = (target.institutionName || '').trim();
+    const endDateLabel = target.agreementEndDate
+      ? formatReadableDate(target.agreementEndDate)
+      : 'Ongoing / Active (No Scheduled End Date)';
     const dutiesList = target.dutiesText
       .split(/\r?\n/)
       .map((l) => l.replace(/^[•\-*\s]+/, '').trim())
       .filter(Boolean);
 
-    const contactParts = [
-      target.streetAddress,
-      target.cityStateZip,
-      target.managerEmail ? `Email: ${target.managerEmail}` : '',
-      target.managerPhone ? `Phone: ${target.managerPhone}` : '',
-    ].filter(Boolean);
+    const contactParts = isProof
+      ? [
+          instName ? `Prepared For: ${instName}` : 'Prepared For: To Whom It May Concern (Requesting Institution)',
+          target.jobTitle ? `Title: ${target.jobTitle}` : '',
+          target.managerEmail ? `Email: ${target.managerEmail}` : '',
+          target.managerPhone ? `Phone: ${target.managerPhone}` : '',
+        ].filter(Boolean)
+      : [
+          target.streetAddress,
+          target.cityStateZip,
+          target.managerEmail ? `Email: ${target.managerEmail}` : '',
+          target.managerPhone ? `Phone: ${target.managerPhone}` : '',
+        ].filter(Boolean);
 
     const printHtml = `<!DOCTYPE html>
 <html>
@@ -739,7 +827,7 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
     }
     .comp-banner { background: #1e1b4b; color: #ffffff; padding: 8px 14px; }
     .comp-title { font-size: 7pt; font-weight: 800; text-transform: uppercase; letter-spacing: 0.7px; color: #c7d2fe; }
-    .comp-rate { font-size: 13pt; font-weight: 900; color: #ffffff; margin-top: 1px; }
+    .comp-rate { font-size: 12.5pt; font-weight: 900; color: #ffffff; margin-top: 1px; }
     .comp-grid {
       display: grid;
       grid-template-columns: 1fr 1fr;
@@ -760,6 +848,15 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
     .sig-table td { width: 48%; vertical-align: top; padding-right: 16px; }
     .sig-hdr { font-size: 7.5pt; font-weight: 800; color: #64748b; text-transform: uppercase; }
     .sig-line { border-bottom: 1px solid #334155; height: 22px; margin-bottom: 4px; }
+    .verify-stamp {
+      background: #f8fafc;
+      border: 1px solid #cbd5e1;
+      border-left: 3.5px solid #c9a86a;
+      padding: 8px 10px;
+      font-size: 7.8pt;
+      color: #334155;
+      line-height: 1.45;
+    }
     .footer {
       margin-top: 10px;
       padding-top: 6px;
@@ -779,7 +876,7 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
           <div class="brand">C&amp;SH Group Properties, LLC</div>
           ${target.companyAddress ? `<div class="sub-addr">${escapeHtmlClient(target.companyAddress)}</div>` : ''}
           <div class="sub">E: ${escapeHtmlClient(target.signatoryEmail)} &nbsp;|&nbsp; P: ${escapeHtmlClient(target.signatoryPhone)}</div>
-          <div class="sub-conf">CONFIDENTIAL HUMAN RESOURCES &amp; EMPLOYMENT RECORD</div>
+          <div class="sub-conf">${isProof ? 'OFFICIAL INSTITUTIONAL EMPLOYMENT VERIFICATION RECORD' : 'CONFIDENTIAL HUMAN RESOURCES &amp; EMPLOYMENT RECORD'}</div>
         </div>
         <div class="badge">
           <div class="badge-title">${escapeHtmlClient(docHeading)}</div>
@@ -789,16 +886,24 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
       </div>
 
       <div class="section legal-box">
-        <div class="legal-label">Property Manager — Full Legal Name</div>
+        <div class="legal-label">${isProof ? 'Employee / Staff Verification — Full Legal Name' : 'Property Manager — Full Legal Name'}</div>
         <div class="legal-name">${escapeHtmlClient(target.fullLegalName)}</div>
         ${contactParts.length > 0 ? `<div class="legal-meta">${escapeHtmlClient(contactParts.join('  •  '))}</div>` : ''}
       </div>
 
       <div class="section">
-        <p>Dear <strong>${escapeHtmlClient(target.fullLegalName)}</strong>,</p>
+        <p>${isProof ? '<strong>To Whom It May Concern,</strong>' : `Dear <strong>${escapeHtmlClient(target.fullLegalName)}</strong>,`}</p>
         <p>
           ${
-            isOffer
+            isProof
+              ? `This letter serves as official Proof of Employment for <strong>${escapeHtmlClient(target.fullLegalName)}</strong> with C&amp;SH Group Properties, LLC.${
+                  instName ? ` This verification is issued at the request of <strong>${escapeHtmlClient(instName)}</strong>.` : ''
+                } We confirm that <strong>${escapeHtmlClient(target.fullLegalName)}</strong> holds the title of <strong>${escapeHtmlClient(target.jobTitle)}</strong> (${escapeHtmlClient(target.employmentClassification)}), supporting <strong>${escapeHtmlClient(target.assignedPropertyName)}</strong>, with an official Hiring Date of <strong>${escapeHtmlClient(formatReadableDate(target.startDate))}</strong>.${
+                  target.agreementEndDate
+                    ? ` The current employment / contract term is scheduled through <strong>${escapeHtmlClient(formatReadableDate(target.agreementEndDate))}</strong>.`
+                    : ` Their employment status is currently <strong>${escapeHtmlClient(empStatus)}</strong> with no scheduled end date at this time.`
+                }`
+              : isOffer
               ? `C&amp;SH Group Properties, LLC is pleased to extend this formal Offer of Employment to <strong>${escapeHtmlClient(target.fullLegalName)}</strong> for the position of <strong>${escapeHtmlClient(target.jobTitle)}</strong>, assigned to <strong>${escapeHtmlClient(target.assignedPropertyName)}</strong>, commencing on <strong>${escapeHtmlClient(formatReadableDate(target.startDate))}</strong>. Below are the official terms of your appointment and offered rate of pay.`
               : `Thank you for accepting our Offer of Employment on <strong>${escapeHtmlClient(target.offerAcceptedDate ? formatReadableDate(target.offerAcceptedDate) : '[Offer Acceptance Date]')}</strong>. This official Employment Document confirms your appointment, offered rate of pay, and the date terms of your Current Employment Agreement with C&amp;SH Group Properties, LLC serving as <strong>${escapeHtmlClient(target.jobTitle)}</strong> for <strong>${escapeHtmlClient(target.assignedPropertyName)}</strong>, from <strong>${escapeHtmlClient(formatReadableDate(target.startDate))}</strong> to <strong>${escapeHtmlClient(target.agreementEndDate ? formatReadableDate(target.agreementEndDate) : '[End Date]')}</strong>, at which time a formal review will be conducted to determine offering an extension of services.`
           }
@@ -807,46 +912,74 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
 
       <div class="comp-box">
         <div class="comp-banner">
-          <div class="comp-title">Offered Rate of Pay &amp; Compensation Terms</div>
-          <div class="comp-rate">${escapeHtmlClient(payFormatted)}</div>
+          <div class="comp-title">${isProof ? 'Official Employment Verification Summary' : 'Offered Rate of Pay &amp; Compensation Terms'}</div>
+          <div class="comp-rate">${escapeHtmlClient(isProof ? `${target.jobTitle} — ${empStatus}` : payFormatted)}</div>
         </div>
         <div class="comp-grid">
-          <div class="comp-item"><span class="comp-lbl">Full Legal Name:</span><span class="comp-val">${escapeHtmlClient(target.fullLegalName)}</span></div>
-          <div class="comp-item"><span class="comp-lbl">Classification:</span><span class="comp-val">${escapeHtmlClient(target.employmentClassification)}</span></div>
-          <div class="comp-item"><span class="comp-lbl">Position / Title:</span><span class="comp-val">${escapeHtmlClient(target.jobTitle)}</span></div>
-          <div class="comp-item"><span class="comp-lbl">Pay Schedule:</span><span class="comp-val">${escapeHtmlClient(target.paySchedule)}</span></div>
-          <div class="comp-item"><span class="comp-lbl">Assigned Property:</span><span class="comp-val">${escapeHtmlClient(target.assignedPropertyName)}</span></div>
           ${
-            isOffer
-              ? `<div class="comp-item"><span class="comp-lbl">Effective Start Date:</span><span class="comp-val">${escapeHtmlClient(formatReadableDate(target.startDate))}</span></div>`
-              : `<div class="comp-item"><span class="comp-lbl">Offer Accepted Date:</span><span class="comp-val">${escapeHtmlClient(target.offerAcceptedDate ? formatReadableDate(target.offerAcceptedDate) : '—')}</span></div>
-                 <div class="comp-item full"><span class="comp-lbl">Agreement Term:</span><span class="comp-val">${escapeHtmlClient(formatReadableDate(target.startDate))} &nbsp;to&nbsp; ${escapeHtmlClient(target.agreementEndDate ? formatReadableDate(target.agreementEndDate) : '—')}</span></div>`
+            isProof
+              ? `
+                <div class="comp-item"><span class="comp-lbl">Full Legal Name:</span><span class="comp-val">${escapeHtmlClient(target.fullLegalName)}</span></div>
+                <div class="comp-item"><span class="comp-lbl">Hiring Date:</span><span class="comp-val">${escapeHtmlClient(formatReadableDate(target.startDate))}</span></div>
+                <div class="comp-item"><span class="comp-lbl">Title / Position:</span><span class="comp-val">${escapeHtmlClient(target.jobTitle)}</span></div>
+                <div class="comp-item"><span class="comp-lbl">Contract End Date:</span><span class="comp-val">${escapeHtmlClient(endDateLabel)}</span></div>
+                <div class="comp-item"><span class="comp-lbl">Employment Status:</span><span class="comp-val">${escapeHtmlClient(empStatus)}</span></div>
+                <div class="comp-item"><span class="comp-lbl">Classification:</span><span class="comp-val">${escapeHtmlClient(target.employmentClassification)}</span></div>
+                <div class="comp-item"><span class="comp-lbl">Assigned Property:</span><span class="comp-val">${escapeHtmlClient(target.assignedPropertyName)}</span></div>
+                ${
+                  showProofComp
+                    ? `<div class="comp-item"><span class="comp-lbl">Verified Pay Rate:</span><span class="comp-val">${escapeHtmlClient(payFormatted)}</span></div>`
+                    : `<div class="comp-item"><span class="comp-lbl">Verification Date:</span><span class="comp-val">${escapeHtmlClient(formatReadableDate(target.documentDate))}</span></div>`
+                }
+                ${instName ? `<div class="comp-item full"><span class="comp-lbl">Institution:</span><span class="comp-val">${escapeHtmlClient(instName)}</span></div>` : ''}
+                ${target.workSchedule ? `<div class="comp-item full"><span class="comp-lbl">Work Schedule:</span><span class="comp-val">${escapeHtmlClient(target.workSchedule)}</span></div>` : ''}
+                ${showProofComp && target.paySchedule ? `<div class="comp-item full"><span class="comp-lbl">Pay Schedule:</span><span class="comp-val">${escapeHtmlClient(target.paySchedule)}</span></div>` : ''}
+              `
+              : `
+                <div class="comp-item"><span class="comp-lbl">Full Legal Name:</span><span class="comp-val">${escapeHtmlClient(target.fullLegalName)}</span></div>
+                <div class="comp-item"><span class="comp-lbl">Classification:</span><span class="comp-val">${escapeHtmlClient(target.employmentClassification)}</span></div>
+                <div class="comp-item"><span class="comp-lbl">Position / Title:</span><span class="comp-val">${escapeHtmlClient(target.jobTitle)}</span></div>
+                <div class="comp-item"><span class="comp-lbl">Pay Schedule:</span><span class="comp-val">${escapeHtmlClient(target.paySchedule)}</span></div>
+                <div class="comp-item"><span class="comp-lbl">Assigned Property:</span><span class="comp-val">${escapeHtmlClient(target.assignedPropertyName)}</span></div>
+                ${
+                  isOffer
+                    ? `<div class="comp-item"><span class="comp-lbl">Effective Start Date:</span><span class="comp-val">${escapeHtmlClient(formatReadableDate(target.startDate))}</span></div>`
+                    : `<div class="comp-item"><span class="comp-lbl">Offer Accepted Date:</span><span class="comp-val">${escapeHtmlClient(target.offerAcceptedDate ? formatReadableDate(target.offerAcceptedDate) : '—')}</span></div>
+                       <div class="comp-item full"><span class="comp-lbl">Agreement Term:</span><span class="comp-val">${escapeHtmlClient(formatReadableDate(target.startDate))} &nbsp;to&nbsp; ${escapeHtmlClient(target.agreementEndDate ? formatReadableDate(target.agreementEndDate) : '—')}</span></div>`
+                }
+                ${target.workSchedule ? `<div class="comp-item full"><span class="comp-lbl">Work Schedule:</span><span class="comp-val">${escapeHtmlClient(target.workSchedule)}</span></div>` : ''}
+                ${target.bonusAndBenefits ? `<div class="comp-item full"><span class="comp-lbl">Bonus &amp; Benefits:</span><span class="comp-val">${escapeHtmlClient(target.bonusAndBenefits)}</span></div>` : ''}
+              `
           }
-          ${target.workSchedule ? `<div class="comp-item full"><span class="comp-lbl">Work Schedule:</span><span class="comp-val">${escapeHtmlClient(target.workSchedule)}</span></div>` : ''}
-          ${target.bonusAndBenefits ? `<div class="comp-item full"><span class="comp-lbl">Bonus &amp; Benefits:</span><span class="comp-val">${escapeHtmlClient(target.bonusAndBenefits)}</span></div>` : ''}
         </div>
       </div>
 
       ${
         dutiesList.length > 0
-          ? `<div class="section"><div class="duties-title">Core Property Management Responsibilities</div><ul>${dutiesList
-              .map((d) => `<li>${escapeHtmlClient(d)}</li>`)
-              .join('')}</ul></div>`
+          ? `<div class="section"><div class="duties-title">${isProof ? 'Short Description of Duties' : 'Core Property Management Responsibilities'}</div>${
+              isProof && dutiesList.length === 1
+                ? `<p style="font-size: 8.5pt; font-family: Arial, sans-serif; color: #1e293b;">${escapeHtmlClient(dutiesList[0])}</p>`
+                : `<ul>${dutiesList.map((d) => `<li>${escapeHtmlClient(d)}</li>`).join('')}</ul>`
+            }</div>`
           : ''
       }
 
       ${
         target.additionalTerms
-          ? `<div class="section"><div class="duties-title">Additional Terms &amp; Special Provisions</div><p style="font-size: 8.5pt;">${escapeHtmlClient(target.additionalTerms)}</p></div>`
+          ? `<div class="section"><div class="duties-title">${isProof ? 'Additional Verification Notes' : 'Additional Terms &amp; Special Provisions'}</div><p style="font-size: 8.5pt;">${escapeHtmlClient(target.additionalTerms)}</p></div>`
           : ''
       }
 
       <div class="closing">
         ${
-          isOffer && target.expirationDate
-            ? `Please review and confirm your acceptance of this offer on or before <strong>${escapeHtmlClient(formatReadableDate(target.expirationDate))}</strong>. `
-            : ''
-        }This document serves as an official compensation and engagement record issued by C&amp;SH Group Properties, LLC.
+          isProof
+            ? `Should your institution require additional verification or confirmation regarding <strong>${escapeHtmlClient(target.fullLegalName)}</strong>&apos;s employment, please contact C&amp;SH Group Properties, LLC at <strong>${escapeHtmlClient(target.signatoryPhone)}</strong> or <strong>${escapeHtmlClient(target.signatoryEmail)}</strong> and reference document <strong>${escapeHtmlClient(target.referenceNumber)}</strong>.`
+            : `${
+                isOffer && target.expirationDate
+                  ? `Please review and confirm your acceptance of this offer on or before <strong>${escapeHtmlClient(formatReadableDate(target.expirationDate))}</strong>. `
+                  : ''
+              }This document serves as an official compensation and engagement record issued by C&amp;SH Group Properties, LLC.`
+        }
       </div>
     </div>
 
@@ -854,7 +987,7 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
       <table class="sig-table">
         <tr>
           <td>
-            <div class="sig-hdr">Issued &amp; Authorized By:</div>
+            <div class="sig-hdr">${isProof ? 'Verified &amp; Authorized By:' : 'Issued &amp; Authorized By:'}</div>
             <div class="sig-line"></div>
             <div><strong>${escapeHtmlClient(target.signatoryName || 'Housing Management')}</strong></div>
             <div>C&amp;SH Group Properties, LLC</div>
@@ -862,11 +995,21 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
             <div>Date: ${escapeHtmlClient(formatReadableDate(target.documentDate))}</div>
           </td>
           <td>
-            <div class="sig-hdr">Acknowledged &amp; Accepted By:</div>
-            <div class="sig-line"></div>
-            <div><strong>${escapeHtmlClient(target.fullLegalName)}</strong></div>
-            <div>Full Legal Name &nbsp;|&nbsp; ${escapeHtmlClient(target.jobTitle)}</div>
-            <div>Date: __________________________</div>
+            ${
+              isProof
+                ? `<div class="verify-stamp">
+                     <div style="font-weight: 800; color: #0b192c; text-transform: uppercase; font-size: 7.4pt; margin-bottom: 3px;">Employer Verification Contact</div>
+                     <div><strong>Ref #:</strong> ${escapeHtmlClient(target.referenceNumber)}</div>
+                     <div><strong>Direct Phone:</strong> ${escapeHtmlClient(target.signatoryPhone)}</div>
+                     <div><strong>Email:</strong> ${escapeHtmlClient(target.signatoryEmail)}</div>
+                     <div style="color: #64748b; font-size: 7pt; margin-top: 2px;">Verified On: ${escapeHtmlClient(formatReadableDate(target.documentDate))}</div>
+                   </div>`
+                : `<div class="sig-hdr">Acknowledged &amp; Accepted By:</div>
+                   <div class="sig-line"></div>
+                   <div><strong>${escapeHtmlClient(target.fullLegalName)}</strong></div>
+                   <div>Full Legal Name &nbsp;|&nbsp; ${escapeHtmlClient(target.jobTitle)}</div>
+                   <div>Date: __________________________</div>`
+            }
           </td>
         </tr>
       </table>
@@ -1010,14 +1153,14 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-xl font-extrabold tracking-tight">
-                Property Manager Offer Letters &amp; Employment Documents
+                Offer Letters, Employment &amp; Proof of Employment Documents
               </h2>
               <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-[#c9a86a]/20 text-[#e2c285] border border-[#c9a86a]/40">
                 Official PDF Generator
               </span>
             </div>
             <p className="text-xs text-slate-300 mt-1 max-w-2xl">
-              Create, preview, download, print, and email formal Offer Letters and Employment Verification Documents featuring each Property Manager&apos;s Full Legal Name and offered Rate of Pay.
+              Create, preview, download, print, and email formal Offer Letters, Employment Documents, and institutional &ldquo;To Whom It May Concern&rdquo; Proof of Employment letters for Property Managers and Staff.
             </p>
           </div>
         </div>
@@ -1100,7 +1243,7 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
                     </button>
                   )}
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                   <button
                     type="button"
                     onClick={() => handleDocumentTypeChange('offer_letter')}
@@ -1118,7 +1261,7 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
                         documentType === 'offer_letter' ? 'text-slate-300' : 'text-slate-500'
                       )}
                     >
-                      Official job offer with rate of pay &amp; acceptance signature
+                      Job offer with rate of pay &amp; acceptance signature
                     </p>
                   </button>
                   <button
@@ -1138,17 +1281,39 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
                         documentType === 'employment_document' ? 'text-slate-300' : 'text-slate-500'
                       )}
                     >
-                      Employment &amp; compensation verification / agreement
+                      Accepted offer &amp; agreement term confirmation
+                    </p>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDocumentTypeChange('proof_of_employment')}
+                    className={cn(
+                      'p-3 rounded-xl border text-left transition-all cursor-pointer',
+                      documentType === 'proof_of_employment'
+                        ? 'bg-slate-900 text-white border-slate-900 shadow-sm'
+                        : 'bg-white text-slate-700 border-slate-200 hover:border-indigo-300'
+                    )}
+                  >
+                    <p className="text-xs font-extrabold">Proof of Employment</p>
+                    <p
+                      className={cn(
+                        'text-[10px] mt-0.5',
+                        documentType === 'proof_of_employment' ? 'text-slate-300' : 'text-slate-500'
+                      )}
+                    >
+                      To Whom It May Concern letter for institutions
                     </p>
                   </button>
                 </div>
 
-                {/* Editable Offer Number / Name (Unlocked until Finalized) */}
+                {/* Editable Document / Offer Number / Name (Unlocked until Finalized) */}
                 <div className="mt-3.5 pt-3.5 border-t border-slate-200/80">
                   <div className="flex items-center justify-between gap-2 mb-1.5">
                     <label className="text-[11px] font-extrabold text-slate-700">
                       {documentType === 'offer_letter'
                         ? 'Offer Number / Name'
+                        : documentType === 'proof_of_employment'
+                        ? 'Verification Number / Reference'
                         : 'Document Number / Name'}
                     </label>
                     {isFinalized ? (
@@ -1174,6 +1339,8 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
                       placeholder={
                         documentType === 'offer_letter'
                           ? 'e.g., OFFER-2026-STONEWALL-01 or Senior PM Offer'
+                          : documentType === 'proof_of_employment'
+                          ? 'e.g., POE-2026-LENDER-01 or Staff Verification'
                           : 'e.g., EMP-2026-PORTFOLIO-01 or Lead PM Agreement'
                       }
                       className={cn(
@@ -1197,7 +1364,7 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
                         <button
                           type="button"
                           onClick={() => openUnlockModal()}
-                          title="Unlock finalized document with reason to edit Offer Number / Name"
+                          title="Unlock finalized document with reason to edit Document Number / Name"
                           className="px-2.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 text-[11px] font-extrabold flex items-center gap-1 shrink-0 cursor-pointer"
                         >
                           <Unlock size={12} /> Unlock
@@ -1207,8 +1374,8 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
                   </div>
                   <p className="text-[10px] text-slate-500 mt-1">
                     {isFinalized
-                      ? 'This document is finalized and locked. Click Unlock (with a reason) if you need to edit the Offer Number / Name.'
-                      : 'Customize the Offer Number or Name before finalizing. Once finalized & issued, it locks automatically.'}
+                      ? 'This document is finalized and locked. Click Unlock (with a reason) if you need to edit the Document Number / Name.'
+                      : 'Customize the Reference Number or Name before finalizing. Once finalized & issued, it locks automatically.'}
                   </p>
                   {currentUnlockReasonNote && (
                     <div className="mt-2 px-2.5 py-1.5 rounded-lg bg-amber-50/80 border border-amber-200 text-[10px] text-amber-900">
@@ -1222,25 +1389,33 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
                 </div>
               </div>
 
-              {/* Property Manager Selection & Full Legal Name */}
+              {/* Property Manager / Staff Selection & Full Legal Name */}
               <div className="p-4 rounded-2xl bg-white border border-slate-200 space-y-3.5">
                 <div className="flex items-center gap-2 pb-2 border-b border-slate-100">
                   <UserCheck size={16} className="text-indigo-600" />
                   <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-700">
-                    2. Selected Property Manager &amp; Full Legal Name
+                    {documentType === 'proof_of_employment'
+                      ? '2. Property Manager / Staff Member & Institution'
+                      : '2. Selected Property Manager & Full Legal Name'}
                   </h3>
                 </div>
 
                 <div>
                   <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                    Select Registered Property Manager
+                    {documentType === 'proof_of_employment'
+                      ? 'Select Registered Property Manager (or type any Staff member below)'
+                      : 'Select Registered Property Manager'}
                   </label>
                   <select
                     value={propertyManagerId}
                     onChange={(e) => handleSelectPropertyManager(e.target.value)}
                     className="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                   >
-                    <option value="">-- Choose a Property Manager (or enter manually below) --</option>
+                    <option value="">
+                      {documentType === 'proof_of_employment'
+                        ? '-- Choose a Property Manager (or enter any Staff member manually below) --'
+                        : '-- Choose a Property Manager (or enter manually below) --'}
+                    </option>
                     {propertyManagers.map((pm) => (
                       <option key={pm.id} value={pm.id}>
                         {pm.name} {pm.email ? `(${pm.email})` : ''} {pm.enabled === false ? '[Inactive]' : ''}
@@ -1251,7 +1426,10 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
 
                 <div>
                   <label className="block text-[11px] font-extrabold text-slate-800 mb-1">
-                    Property Manager&apos;s Full Legal Name <span className="text-rose-600">*</span>
+                    {documentType === 'proof_of_employment'
+                      ? 'Employee / Property Manager / Staff Full Legal Name'
+                      : 'Property Manager\'s Full Legal Name'}{' '}
+                    <span className="text-rose-600">*</span>
                   </label>
                   <input
                     type="text"
@@ -1262,9 +1440,27 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
                     className="w-full px-3.5 py-2.5 rounded-xl border-2 border-indigo-200 focus:border-indigo-500 bg-indigo-50/20 text-sm font-bold text-slate-900 focus:outline-none"
                   />
                   <p className="text-[10px] text-slate-500 mt-1">
-                    Displayed as the official Full Legal Name in the PDF header, compensation schedule, and acceptance signature block.
+                    {documentType === 'proof_of_employment'
+                      ? 'Verified Full Legal Name printed on the official "To Whom It May Concern" Proof of Employment letter.'
+                      : 'Displayed as the official Full Legal Name in the PDF header, compensation schedule, and acceptance signature block.'}
                   </p>
                 </div>
+
+                {documentType === 'proof_of_employment' && (
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      Requesting Institution / Attention (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      value={institutionName}
+                      onChange={(e) => setInstitutionName(e.target.value)}
+                      placeholder="Leave blank for general 'To Whom It May Concern', or e.g., Bank / Mortgage Lender / Leasing Office"
+                      maxLength={160}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                  </div>
+                )}
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
@@ -1317,80 +1513,106 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
                 </div>
               </div>
 
-              {/* Offered Rate of Pay & Compensation */}
+              {/* Offered Rate of Pay & Compensation (Optional toggle for Proof of Employment) */}
               <div className="p-4 rounded-2xl bg-indigo-50/40 border border-indigo-200 space-y-3.5">
-                <div className="flex items-center gap-2 pb-2 border-b border-indigo-200/70">
-                  <DollarSign size={16} className="text-indigo-700" />
-                  <h3 className="text-xs font-extrabold uppercase tracking-wider text-indigo-900">
-                    3. Offered Rate of Pay &amp; Compensation
-                  </h3>
+                <div className="flex items-center justify-between gap-2 pb-2 border-b border-indigo-200/70">
+                  <div className="flex items-center gap-2">
+                    <DollarSign size={16} className="text-indigo-700" />
+                    <h3 className="text-xs font-extrabold uppercase tracking-wider text-indigo-900">
+                      {documentType === 'proof_of_employment'
+                        ? '3. Compensation Verification (Optional)'
+                        : '3. Offered Rate of Pay & Compensation'}
+                    </h3>
+                  </div>
+                  {documentType === 'proof_of_employment' && (
+                    <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-indigo-900 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={includeCompensationInProof}
+                        onChange={(e) => setIncludeCompensationInProof(e.target.checked)}
+                        className="rounded border-indigo-300 text-indigo-600 focus:ring-indigo-500"
+                      />
+                      Include Pay Rate
+                    </label>
+                  )}
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-[11px] font-extrabold text-indigo-950 mb-1">
-                      Rate of Pay Offered ({payRateUnit === 'percentage' ? '%' : 'USD $'}){' '}
-                      <span className="text-rose-600">*</span>
-                    </label>
-                    <input
-                      type="number"
-                      step="0.01"
-                      min="0"
-                      value={payRateInput}
-                      onChange={(e) => setPayRateInput(e.target.value)}
-                      placeholder="28.00"
-                      className="w-full px-3.5 py-2.5 rounded-xl border-2 border-indigo-300 bg-white text-sm font-black text-indigo-950 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-extrabold text-indigo-950 mb-1">
-                      Pay Basis / Rate Unit <span className="text-rose-600">*</span>
-                    </label>
-                    <select
-                      value={payRateUnit}
-                      onChange={(e) => setPayRateUnit(e.target.value as PayRateUnit)}
-                      className="w-full px-3 py-2.5 rounded-xl border border-indigo-300 bg-white text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                    >
-                      <option value="hourly">Hourly ($ / hour)</option>
-                      <option value="weekly">Weekly ($ / week)</option>
-                      <option value="biweekly">Bi-Weekly ($ / 2 weeks)</option>
-                      <option value="monthly">Monthly ($ / month)</option>
-                      <option value="annual">Annual Salary ($ / year)</option>
-                      <option value="per_booking">Per Managed Booking ($ / booking)</option>
-                      <option value="percentage">Revenue Share (% of gross rental)</option>
-                    </select>
-                  </div>
-                </div>
+                {documentType === 'proof_of_employment' && !includeCompensationInProof ? (
+                  <p className="text-[11px] text-indigo-900/80 leading-relaxed">
+                    Rate of Pay is omitted by default for institutional Proof of Employment letters (showing Name, Title, Short Description of Duties, Hiring Date, and End Date if applicable). Check <strong>Include Pay Rate</strong> above if the institution requests income verification.
+                  </p>
+                ) : (
+                  <>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-[11px] font-extrabold text-indigo-950 mb-1">
+                          {documentType === 'proof_of_employment' ? 'Verified Rate of Pay' : 'Rate of Pay Offered'} (
+                          {payRateUnit === 'percentage' ? '%' : 'USD $'}){' '}
+                          <span className="text-rose-600">*</span>
+                        </label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          value={payRateInput}
+                          onChange={(e) => setPayRateInput(e.target.value)}
+                          placeholder="28.00"
+                          className="w-full px-3.5 py-2.5 rounded-xl border-2 border-indigo-300 bg-white text-sm font-black text-indigo-950 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-extrabold text-indigo-950 mb-1">
+                          Pay Basis / Rate Unit <span className="text-rose-600">*</span>
+                        </label>
+                        <select
+                          value={payRateUnit}
+                          onChange={(e) => setPayRateUnit(e.target.value as PayRateUnit)}
+                          className="w-full px-3 py-2.5 rounded-xl border border-indigo-300 bg-white text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                        >
+                          <option value="hourly">Hourly ($ / hour)</option>
+                          <option value="weekly">Weekly ($ / week)</option>
+                          <option value="biweekly">Bi-Weekly ($ / 2 weeks)</option>
+                          <option value="monthly">Monthly ($ / month)</option>
+                          <option value="annual">Annual Salary ($ / year)</option>
+                          <option value="per_booking">Per Managed Booking ($ / booking)</option>
+                          <option value="percentage">Revenue Share (% of gross rental)</option>
+                        </select>
+                      </div>
+                    </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-700 mb-1">Pay Schedule</label>
-                    <select
-                      value={paySchedule}
-                      onChange={(e) => setPaySchedule(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                    >
-                      {PAY_SCHEDULE_OPTIONS.map((opt) => (
-                        <option key={opt} value={opt}>
-                          {opt}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                      Bonus / Benefits / Stipends (Optional)
-                    </label>
-                    <input
-                      type="text"
-                      value={bonusAndBenefits}
-                      onChange={(e) => setBonusAndBenefits(e.target.value)}
-                      placeholder="e.g., Mileage reimbursement + 5-star review bonus"
-                      maxLength={240}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                    />
-                  </div>
-                </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-700 mb-1">Pay Schedule</label>
+                        <select
+                          value={paySchedule}
+                          onChange={(e) => setPaySchedule(e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                        >
+                          {PAY_SCHEDULE_OPTIONS.map((opt) => (
+                            <option key={opt} value={opt}>
+                              {opt}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      {documentType !== 'proof_of_employment' && (
+                        <div>
+                          <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                            Bonus / Benefits / Stipends (Optional)
+                          </label>
+                          <input
+                            type="text"
+                            value={bonusAndBenefits}
+                            onChange={(e) => setBonusAndBenefits(e.target.value)}
+                            placeholder="e.g., Mileage reimbursement + 5-star review bonus"
+                            maxLength={240}
+                            className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                          />
+                        </div>
+                      )}
+                    </div>
+                  </>
+                )}
               </div>
 
               {/* Position, Assignment & Dates */}
@@ -1398,18 +1620,22 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
                 <div className="flex items-center gap-2 pb-2 border-b border-slate-100">
                   <Building2 size={16} className="text-slate-700" />
                   <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-700">
-                    4. Position Details, Property &amp; Dates
+                    {documentType === 'proof_of_employment'
+                      ? '4. Title, Hiring Dates & Short Description of Duties'
+                      : '4. Position Details, Property & Dates'}
                   </h3>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-[11px] font-bold text-slate-600 mb-1">Job Title</label>
+                    <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                      Title / Position <span className="text-rose-600">*</span>
+                    </label>
                     <input
                       type="text"
                       value={jobTitle}
                       onChange={(e) => setJobTitle(e.target.value)}
-                      placeholder="Property Manager"
+                      placeholder="e.g., Property Manager, Operations Staff, Maintenance Coordinator"
                       className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500"
                     />
                   </div>
@@ -1430,6 +1656,25 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
                     </select>
                   </div>
                 </div>
+
+                {documentType === 'proof_of_employment' && (
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                      Current Employment Status
+                    </label>
+                    <select
+                      value={employmentStatus}
+                      onChange={(e) => setEmploymentStatus(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    >
+                      {EMPLOYMENT_STATUS_OPTIONS.map((opt) => (
+                        <option key={opt} value={opt}>
+                          {opt}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
@@ -1488,6 +1733,59 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
                       />
                     </div>
                   </div>
+                ) : documentType === 'proof_of_employment' ? (
+                  <div className="p-3.5 rounded-xl bg-emerald-50/60 border border-emerald-200/90 space-y-3">
+                    <p className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-900">
+                      Hiring Date &amp; Employment / Contract End Date
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                          Hiring Date <span className="text-rose-600">*</span>
+                        </label>
+                        <input
+                          type="date"
+                          value={startDate}
+                          onChange={(e) => setStartDate(e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl border border-emerald-300 bg-white text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                        />
+                      </div>
+                      <div>
+                        <div className="flex items-center justify-between mb-1">
+                          <label className="block text-[11px] font-bold text-slate-700">
+                            End Date (Optional)
+                          </label>
+                          {agreementEndDate && (
+                            <button
+                              type="button"
+                              onClick={() => setAgreementEndDate('')}
+                              className="text-[10px] font-bold text-slate-500 hover:text-rose-600 cursor-pointer"
+                            >
+                              Clear
+                            </button>
+                          )}
+                        </div>
+                        <input
+                          type="date"
+                          value={agreementEndDate}
+                          onChange={(e) => setAgreementEndDate(e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-700 mb-1">Letter Issue Date</label>
+                        <input
+                          type="date"
+                          value={documentDate}
+                          onChange={(e) => setDocumentDate(e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                        />
+                      </div>
+                    </div>
+                    <p className="text-[10px] text-emerald-800/90">
+                      Leave <strong>End Date</strong> blank if employment is ongoing with no scheduled end date (displays as &ldquo;Ongoing / Active&rdquo;).
+                    </p>
+                  </div>
                 ) : (
                   <div className="p-3.5 rounded-xl bg-indigo-50/50 border border-indigo-200/80 space-y-3">
                     <p className="text-[11px] font-extrabold uppercase tracking-wider text-indigo-900">
@@ -1542,25 +1840,38 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
 
                 <div>
                   <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                    Core Responsibilities (One per line)
+                    {documentType === 'proof_of_employment'
+                      ? 'Short Description of Duties (Paragraph or one duty per line)'
+                      : 'Core Responsibilities (One per line)'}
                   </label>
                   <textarea
                     rows={4}
                     value={dutiesText}
                     onChange={(e) => setDutiesText(e.target.value)}
+                    placeholder={
+                      documentType === 'proof_of_employment'
+                        ? 'Briefly describe the Property Manager or Staff member\'s primary responsibilities...'
+                        : undefined
+                    }
                     className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
                   />
                 </div>
 
                 <div>
                   <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                    Additional Terms / Special Provisions (Optional)
+                    {documentType === 'proof_of_employment'
+                      ? 'Additional Verification Notes (Optional)'
+                      : 'Additional Terms / Special Provisions (Optional)'}
                   </label>
                   <textarea
                     rows={2}
                     value={additionalTerms}
                     onChange={(e) => setAdditionalTerms(e.target.value)}
-                    placeholder="e.g., 90-day introductory review period, confidentiality & non-disclosure..."
+                    placeholder={
+                      documentType === 'proof_of_employment'
+                        ? 'e.g., Employee is in good standing and eligible for continued service...'
+                        : 'e.g., 90-day introductory review period, confidentiality & non-disclosure...'
+                    }
                     className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
                   />
                 </div>
@@ -1698,9 +2009,7 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
                   </div>
                   <div className="sm:text-right sm:max-w-[46%]">
                     <span className="text-[10px] font-black uppercase tracking-widest text-[#e2c285] block">
-                      {documentType === 'offer_letter'
-                        ? 'OFFICIAL OFFER OF EMPLOYMENT'
-                        : 'OFFICIAL EMPLOYMENT DOCUMENT'}
+                      {getDocumentTypeMeta(documentType).heading}
                     </span>
                     <span className="font-mono text-xs font-bold text-white block mt-0.5 break-words">
                       {referenceNumber.trim() || '—'}
@@ -1714,28 +2023,82 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
                   {/* Legal Name Callout */}
                   <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 border-l-4 border-l-slate-900">
                     <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 block">
-                      Property Manager — Full Legal Name
+                      {documentType === 'proof_of_employment'
+                        ? 'Employee / Staff Verification — Full Legal Name'
+                        : 'Property Manager — Full Legal Name'}
                     </span>
                     <p className="text-base font-black text-slate-900 mt-0.5">
                       {fullLegalName.trim() || (
                         <span className="text-slate-400 italic font-normal">
-                          Select a Property Manager &amp; enter Full Legal Name
+                          {documentType === 'proof_of_employment'
+                            ? 'Select a Property Manager or enter Staff Full Legal Name'
+                            : 'Select a Property Manager & enter Full Legal Name'}
                         </span>
                       )}
                     </p>
-                    {(streetAddress || cityStateZip || managerEmail || managerPhone) && (
+                    {documentType === 'proof_of_employment' ? (
                       <p className="text-[11px] text-slate-600 mt-1">
-                        {[streetAddress, cityStateZip, managerEmail, managerPhone].filter(Boolean).join('  •  ')}
+                        {[
+                          institutionName.trim()
+                            ? `Prepared For: ${institutionName.trim()}`
+                            : 'Prepared For: To Whom It May Concern (Requesting Institution)',
+                          jobTitle ? `Title: ${jobTitle}` : '',
+                          managerEmail,
+                          managerPhone,
+                        ]
+                          .filter(Boolean)
+                          .join('  •  ')}
                       </p>
+                    ) : (
+                      (streetAddress || cityStateZip || managerEmail || managerPhone) && (
+                        <p className="text-[11px] text-slate-600 mt-1">
+                          {[streetAddress, cityStateZip, managerEmail, managerPhone].filter(Boolean).join('  •  ')}
+                        </p>
+                      )
                     )}
                   </div>
 
                   {/* Opening Paragraph */}
                   <p className="font-serif text-[13px] text-slate-800">
-                    Dear <strong>{fullLegalName.trim() || '[Full Legal Name]'}</strong>,
+                    {documentType === 'proof_of_employment' ? (
+                      <strong>To Whom It May Concern,</strong>
+                    ) : (
+                      <>
+                        Dear <strong>{fullLegalName.trim() || '[Full Legal Name]'}</strong>,
+                      </>
+                    )}
                   </p>
                   <p className="font-serif text-[13px] text-slate-700">
-                    {documentType === 'offer_letter' ? (
+                    {documentType === 'proof_of_employment' ? (
+                      <>
+                        This letter serves as official Proof of Employment for{' '}
+                        <strong>{fullLegalName.trim() || '[Full Legal Name]'}</strong> with C&amp;SH Group Properties,
+                        LLC.
+                        {institutionName.trim() && (
+                          <>
+                            {' '}
+                            This verification is issued at the request of <strong>{institutionName.trim()}</strong>.
+                          </>
+                        )}{' '}
+                        We confirm that <strong>{fullLegalName.trim() || '[Full Legal Name]'}</strong> holds the title
+                        of <strong>{jobTitle || 'Property Manager'}</strong> ({employmentClassification}), supporting{' '}
+                        <strong>{assignedPropertyName}</strong>, with an official Hiring Date of{' '}
+                        <strong>{formatReadableDate(startDate)}</strong>.
+                        {agreementEndDate ? (
+                          <>
+                            {' '}
+                            The current employment / contract term is scheduled through{' '}
+                            <strong>{formatReadableDate(agreementEndDate)}</strong>.
+                          </>
+                        ) : (
+                          <>
+                            {' '}
+                            Their employment status is currently <strong>{employmentStatus}</strong> with no scheduled
+                            end date at this time.
+                          </>
+                        )}
+                      </>
+                    ) : documentType === 'offer_letter' ? (
                       <>
                         C&amp;SH Group Properties, LLC is pleased to extend this formal Offer of Employment to{' '}
                         <strong>{fullLegalName.trim() || '[Full Legal Name]'}</strong> for the position of{' '}
@@ -1763,95 +2126,177 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
                     )}
                   </p>
 
-                  {/* Offered Rate of Pay Highlight Card */}
-                  <div className="p-4 rounded-xl bg-indigo-50/80 border border-indigo-200">
-                    <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 mb-2.5 border-b border-indigo-200/80">
-                      <div>
-                        <span className="text-[10px] font-black uppercase tracking-wider text-indigo-700 block">
-                          Offered Rate of Pay
-                        </span>
-                        <span className="text-lg font-black text-indigo-950">{previewRateDisplay}</span>
-                      </div>
-                      <span className="px-2.5 py-1 rounded-lg bg-white border border-indigo-200 text-[10px] font-extrabold text-indigo-800">
-                        {employmentClassification}
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-y-1.5 gap-x-4 text-[11px]">
-                      <div>
-                        <span className="text-slate-500">Full Legal Name:</span>{' '}
-                        <strong className="text-slate-900">{fullLegalName.trim() || '—'}</strong>
-                      </div>
-                      <div>
-                        <span className="text-slate-500">Pay Schedule:</span>{' '}
-                        <strong className="text-slate-900">{paySchedule}</strong>
-                      </div>
-                      <div>
-                        <span className="text-slate-500">Assigned Property:</span>{' '}
-                        <strong className="text-slate-900">{assignedPropertyName}</strong>
-                      </div>
-                      {documentType === 'offer_letter' ? (
+                  {/* Highlight Card */}
+                  {documentType === 'proof_of_employment' ? (
+                    <div className="p-4 rounded-xl bg-indigo-50/80 border border-indigo-200">
+                      <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 mb-2.5 border-b border-indigo-200/80">
                         <div>
-                          <span className="text-slate-500">Start Date:</span>{' '}
+                          <span className="text-[10px] font-black uppercase tracking-wider text-indigo-700 block">
+                            Official Employment Verification Summary
+                          </span>
+                          <span className="text-base font-black text-indigo-950">
+                            {jobTitle || 'Property Manager'} — {employmentStatus}
+                          </span>
+                        </div>
+                        <span className="px-2.5 py-1 rounded-lg bg-white border border-indigo-200 text-[10px] font-extrabold text-indigo-800">
+                          {employmentClassification}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-y-1.5 gap-x-4 text-[11px]">
+                        <div>
+                          <span className="text-slate-500">Full Legal Name:</span>{' '}
+                          <strong className="text-slate-900">{fullLegalName.trim() || '—'}</strong>
+                        </div>
+                        <div>
+                          <span className="text-slate-500">Hiring Date:</span>{' '}
                           <strong className="text-slate-900">{formatReadableDate(startDate)}</strong>
                         </div>
-                      ) : (
-                        <>
-                          <div>
-                            <span className="text-slate-500">Offer Accepted Date:</span>{' '}
-                            <strong className="text-slate-900">
-                              {offerAcceptedDate ? formatReadableDate(offerAcceptedDate) : '—'}
-                            </strong>
-                          </div>
+                        <div>
+                          <span className="text-slate-500">Title / Position:</span>{' '}
+                          <strong className="text-slate-900">{jobTitle || '—'}</strong>
+                        </div>
+                        <div>
+                          <span className="text-slate-500">Employment / Contract End:</span>{' '}
+                          <strong className="text-slate-900">
+                            {agreementEndDate ? formatReadableDate(agreementEndDate) : 'Ongoing / Active (N/A)'}
+                          </strong>
+                        </div>
+                        <div>
+                          <span className="text-slate-500">Assigned Property:</span>{' '}
+                          <strong className="text-slate-900">{assignedPropertyName}</strong>
+                        </div>
+                        <div>
+                          <span className="text-slate-500">Employment Status:</span>{' '}
+                          <strong className="text-slate-900">{employmentStatus}</strong>
+                        </div>
+                        {includeCompensationInProof && (
+                          <>
+                            <div>
+                              <span className="text-slate-500">Verified Rate of Pay:</span>{' '}
+                              <strong className="text-indigo-900">{previewRateDisplay}</strong>
+                            </div>
+                            <div>
+                              <span className="text-slate-500">Pay Schedule:</span>{' '}
+                              <strong className="text-slate-900">{paySchedule}</strong>
+                            </div>
+                          </>
+                        )}
+                        {institutionName.trim() && (
                           <div className="sm:col-span-2">
-                            <span className="text-slate-500">Current Employment Agreement Term:</span>{' '}
-                            <strong className="text-slate-900">
-                              {formatReadableDate(startDate)} to{' '}
-                              {agreementEndDate ? formatReadableDate(agreementEndDate) : '—'}
-                            </strong>
+                            <span className="text-slate-500">Requesting Institution:</span>{' '}
+                            <strong className="text-slate-900">{institutionName.trim()}</strong>
                           </div>
-                        </>
-                      )}
-                      {workSchedule && (
-                        <div className="sm:col-span-2">
-                          <span className="text-slate-500">Schedule:</span>{' '}
-                          <strong className="text-slate-900">{workSchedule}</strong>
-                        </div>
-                      )}
-                      {bonusAndBenefits && (
-                        <div className="sm:col-span-2">
-                          <span className="text-slate-500">Bonus &amp; Benefits:</span>{' '}
-                          <strong className="text-slate-900">{bonusAndBenefits}</strong>
-                        </div>
-                      )}
+                        )}
+                        {workSchedule && (
+                          <div className="sm:col-span-2">
+                            <span className="text-slate-500">Schedule:</span>{' '}
+                            <strong className="text-slate-900">{workSchedule}</strong>
+                          </div>
+                        )}
+                      </div>
                     </div>
-                  </div>
-
-                  {/* Responsibilities */}
-                  {previewDuties.length > 0 && (
-                    <div>
-                      <p className="font-extrabold text-[11px] uppercase tracking-wider text-slate-600 mb-1.5">
-                        Core Property Management Responsibilities
-                      </p>
-                      <ul className="list-disc pl-5 space-y-1 text-[11.5px] text-slate-700">
-                        {previewDuties.map((d, idx) => (
-                          <li key={idx}>{d}</li>
-                        ))}
-                      </ul>
+                  ) : (
+                    <div className="p-4 rounded-xl bg-indigo-50/80 border border-indigo-200">
+                      <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 mb-2.5 border-b border-indigo-200/80">
+                        <div>
+                          <span className="text-[10px] font-black uppercase tracking-wider text-indigo-700 block">
+                            Offered Rate of Pay
+                          </span>
+                          <span className="text-lg font-black text-indigo-950">{previewRateDisplay}</span>
+                        </div>
+                        <span className="px-2.5 py-1 rounded-lg bg-white border border-indigo-200 text-[10px] font-extrabold text-indigo-800">
+                          {employmentClassification}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-y-1.5 gap-x-4 text-[11px]">
+                        <div>
+                          <span className="text-slate-500">Full Legal Name:</span>{' '}
+                          <strong className="text-slate-900">{fullLegalName.trim() || '—'}</strong>
+                        </div>
+                        <div>
+                          <span className="text-slate-500">Pay Schedule:</span>{' '}
+                          <strong className="text-slate-900">{paySchedule}</strong>
+                        </div>
+                        <div>
+                          <span className="text-slate-500">Assigned Property:</span>{' '}
+                          <strong className="text-slate-900">{assignedPropertyName}</strong>
+                        </div>
+                        {documentType === 'offer_letter' ? (
+                          <div>
+                            <span className="text-slate-500">Start Date:</span>{' '}
+                            <strong className="text-slate-900">{formatReadableDate(startDate)}</strong>
+                          </div>
+                        ) : (
+                          <>
+                            <div>
+                              <span className="text-slate-500">Offer Accepted Date:</span>{' '}
+                              <strong className="text-slate-900">
+                                {offerAcceptedDate ? formatReadableDate(offerAcceptedDate) : '—'}
+                              </strong>
+                            </div>
+                            <div className="sm:col-span-2">
+                              <span className="text-slate-500">Current Employment Agreement Term:</span>{' '}
+                              <strong className="text-slate-900">
+                                {formatReadableDate(startDate)} to{' '}
+                                {agreementEndDate ? formatReadableDate(agreementEndDate) : '—'}
+                              </strong>
+                            </div>
+                          </>
+                        )}
+                        {workSchedule && (
+                          <div className="sm:col-span-2">
+                            <span className="text-slate-500">Schedule:</span>{' '}
+                            <strong className="text-slate-900">{workSchedule}</strong>
+                          </div>
+                        )}
+                        {bonusAndBenefits && (
+                          <div className="sm:col-span-2">
+                            <span className="text-slate-500">Bonus &amp; Benefits:</span>{' '}
+                            <strong className="text-slate-900">{bonusAndBenefits}</strong>
+                          </div>
+                        )}
+                      </div>
                     </div>
                   )}
 
-                  {/* Additional Terms */}
+                  {/* Responsibilities / Short Description of Duties */}
+                  {previewDuties.length > 0 && (
+                    <div>
+                      <p className="font-extrabold text-[11px] uppercase tracking-wider text-slate-600 mb-1.5">
+                        {documentType === 'proof_of_employment'
+                          ? 'Short Description of Duties'
+                          : 'Core Property Management Responsibilities'}
+                      </p>
+                      {documentType === 'proof_of_employment' && previewDuties.length === 1 ? (
+                        <p className="text-[11.5px] text-slate-700 leading-relaxed">{previewDuties[0]}</p>
+                      ) : (
+                        <ul className="list-disc pl-5 space-y-1 text-[11.5px] text-slate-700">
+                          {previewDuties.map((d, idx) => (
+                            <li key={idx}>{d}</li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Additional Terms / Verification Notes */}
                   {additionalTerms.trim() && (
                     <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-[11px] text-slate-700">
-                      <strong className="text-slate-900 block mb-0.5">Additional Terms &amp; Provisions:</strong>
+                      <strong className="text-slate-900 block mb-0.5">
+                        {documentType === 'proof_of_employment'
+                          ? 'Additional Verification Notes:'
+                          : 'Additional Terms & Provisions:'}
+                      </strong>
                       {additionalTerms}
                     </div>
                   )}
 
-                  {/* Signature Preview */}
+                  {/* Signature / Verification Preview */}
                   <div className="pt-4 mt-4 border-t border-slate-200 grid grid-cols-1 sm:grid-cols-2 gap-6 text-[11px]">
                     <div>
-                      <p className="font-bold text-slate-500 uppercase text-[10px]">Issued &amp; Authorized By</p>
+                      <p className="font-bold text-slate-500 uppercase text-[10px]">
+                        {documentType === 'proof_of_employment' ? 'Verified & Authorized By' : 'Issued & Authorized By'}
+                      </p>
                       <div className="h-8 border-b border-slate-400 my-1.5" />
                       <p className="font-extrabold text-slate-900">
                         {extractFirstLastName(signatoryName) || signatoryName || 'Housing Management'}
@@ -1864,19 +2309,35 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
                       )}
                       <p className="text-slate-500">Date: {formatReadableDate(documentDate)}</p>
                     </div>
-                    <div>
-                      <p className="font-bold text-slate-500 uppercase text-[10px]">Acknowledged &amp; Accepted By</p>
-                      <div className="h-8 border-b border-slate-400 my-1.5" />
-                      <p className="font-extrabold text-slate-900">
-                        {fullLegalName.trim() || '[Full Legal Name]'}
-                      </p>
-                      <p className="text-slate-600">{jobTitle || 'Property Manager'}</p>
-                      <p className="text-slate-500">
-                        {documentType === 'offer_letter' && expirationDate
-                          ? `Respond by: ${formatReadableDate(expirationDate)}`
-                          : 'Date: ________________'}
-                      </p>
-                    </div>
+                    {documentType === 'proof_of_employment' ? (
+                      <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 border-l-4 border-l-[#c9a86a] self-end">
+                        <p className="font-extrabold text-[#0b192c] uppercase text-[10px] mb-1">
+                          Employer Verification Contact
+                        </p>
+                        <p className="text-slate-700 font-semibold">Ref #: {referenceNumber.trim() || '—'}</p>
+                        <p className="text-slate-600">Phone: {formatPhoneDisplay(signatoryPhone, '404-910-3194')}</p>
+                        <p className="text-slate-600 truncate">
+                          Email: {signatoryEmail || 'candsh@cashgroupproperties.com'}
+                        </p>
+                        <p className="text-[10px] text-slate-500 mt-0.5">
+                          Verified On: {formatReadableDate(documentDate)}
+                        </p>
+                      </div>
+                    ) : (
+                      <div>
+                        <p className="font-bold text-slate-500 uppercase text-[10px]">Acknowledged &amp; Accepted By</p>
+                        <div className="h-8 border-b border-slate-400 my-1.5" />
+                        <p className="font-extrabold text-slate-900">
+                          {fullLegalName.trim() || '[Full Legal Name]'}
+                        </p>
+                        <p className="text-slate-600">{jobTitle || 'Property Manager'}</p>
+                        <p className="text-slate-500">
+                          {documentType === 'offer_letter' && expirationDate
+                            ? `Respond by: ${formatReadableDate(expirationDate)}`
+                            : 'Date: ________________'}
+                        </p>
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>
@@ -1943,8 +2404,15 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
                         <span className="font-mono text-[11px] font-extrabold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded">
                           {doc.referenceNumber}
                         </span>
-                        <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-slate-900 text-white">
-                          {doc.documentType === 'offer_letter' ? 'Offer Letter' : 'Employment Document'}
+                        <span
+                          className={cn(
+                            'text-[10px] font-black uppercase px-2 py-0.5 rounded-full',
+                            doc.documentType === 'proof_of_employment'
+                              ? 'bg-emerald-800 text-white'
+                              : 'bg-slate-900 text-white'
+                          )}
+                        >
+                          {getDocumentTypeMeta(doc.documentType).label}
                         </span>
                         <span
                           className={cn(
@@ -1962,11 +2430,30 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
                         <span className="text-xs font-semibold text-slate-500">— {doc.jobTitle}</span>
                       </h4>
                       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-600">
-                        <span className="font-extrabold text-indigo-900">
-                          Rate of Pay: {formatOfferedPayRate(doc.payRateAmount, doc.payRateUnit)}
-                        </span>
-                        <span>Property: {doc.assignedPropertyName}</span>
-                        <span>Start: {formatReadableDate(doc.startDate)}</span>
+                        {doc.documentType === 'proof_of_employment' ? (
+                          <>
+                            <span className="font-extrabold text-emerald-800">
+                              Hired: {formatReadableDate(doc.startDate)}
+                            </span>
+                            <span>
+                              End: {doc.agreementEndDate ? formatReadableDate(doc.agreementEndDate) : 'Ongoing'}
+                            </span>
+                            {doc.includeCompensationInProof && doc.payRateAmount > 0 && (
+                              <span className="font-bold text-indigo-900">
+                                Rate: {formatOfferedPayRate(doc.payRateAmount, doc.payRateUnit)}
+                              </span>
+                            )}
+                            {doc.institutionName && <span>Institution: {doc.institutionName}</span>}
+                          </>
+                        ) : (
+                          <>
+                            <span className="font-extrabold text-indigo-900">
+                              Rate of Pay: {formatOfferedPayRate(doc.payRateAmount, doc.payRateUnit)}
+                            </span>
+                            <span>Property: {doc.assignedPropertyName}</span>
+                            <span>Start: {formatReadableDate(doc.startDate)}</span>
+                          </>
+                        )}
                         {doc.lastEmailedAt && (
                           <span className="text-emerald-700 font-semibold">
                             Emailed to {doc.lastEmailedTo} on{' '}
@@ -2046,11 +2533,13 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
             <div className="bg-[#0b192c] text-white px-6 py-4 flex items-center justify-between border-b-2 border-[#c9a86a]">
               <div>
                 <h3 className="text-base font-extrabold">
-                  Email {emailModalDoc.documentType === 'offer_letter' ? 'Offer Letter' : 'Employment Document'} PDF
+                  Email {getDocumentTypeMeta(emailModalDoc.documentType).label} PDF
                 </h3>
                 <p className="text-[11px] text-slate-300 mt-0.5">
                   {emailModalDoc.fullLegalName} &bull;{' '}
-                  {formatOfferedPayRate(emailModalDoc.payRateAmount, emailModalDoc.payRateUnit)}
+                  {emailModalDoc.documentType === 'proof_of_employment'
+                    ? `${emailModalDoc.jobTitle} (Hired ${formatReadableDate(emailModalDoc.startDate)})`
+                    : formatOfferedPayRate(emailModalDoc.payRateAmount, emailModalDoc.payRateUnit)}
                 </p>
               </div>
               <button
@@ -2065,13 +2554,20 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
             <div className="p-6 space-y-4">
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Recipient Email (Property Manager) <span className="text-rose-600">*</span>
+                  {emailModalDoc.documentType === 'proof_of_employment'
+                    ? 'Recipient Email (Institution or Employee / Staff)'
+                    : 'Recipient Email (Property Manager)'}{' '}
+                  <span className="text-rose-600">*</span>
                 </label>
                 <input
                   type="email"
                   value={emailTo}
                   onChange={(e) => setEmailTo(e.target.value)}
-                  placeholder="manager@example.com"
+                  placeholder={
+                    emailModalDoc.documentType === 'proof_of_employment'
+                      ? 'verifications@institution.com or staff@example.com'
+                      : 'manager@example.com'
+                  }
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 />
               </div>
@@ -2095,17 +2591,33 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
                   rows={3}
                   value={emailCustomNote}
                   onChange={(e) => setEmailCustomNote(e.target.value)}
-                  placeholder="Please review the attached official PDF and reply with any questions..."
+                  placeholder={
+                    emailModalDoc.documentType === 'proof_of_employment'
+                      ? 'Attached is the requested official Proof of Employment letter...'
+                      : 'Please review the attached official PDF and reply with any questions...'
+                  }
                   className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 />
               </div>
 
               <div className="p-3 rounded-xl bg-indigo-50 border border-indigo-200 text-[11px] text-indigo-900 flex items-center gap-2">
                 <Calendar size={14} className="shrink-0 text-indigo-600" />
-                <span>
-                  The official PDF attachment includes <strong>{emailModalDoc.fullLegalName}</strong> and the offered
-                  rate of pay (<strong>{formatOfferedPayRate(emailModalDoc.payRateAmount, emailModalDoc.payRateUnit)}</strong>).
-                </span>
+                {emailModalDoc.documentType === 'proof_of_employment' ? (
+                  <span>
+                    The official 1-page Proof of Employment PDF verifies <strong>{emailModalDoc.fullLegalName}</strong> (
+                    <strong>{emailModalDoc.jobTitle}</strong>), Hiring Date{' '}
+                    <strong>{formatReadableDate(emailModalDoc.startDate)}</strong>
+                    {emailModalDoc.agreementEndDate
+                      ? `, End Date ${formatReadableDate(emailModalDoc.agreementEndDate)}`
+                      : ' (Ongoing / Active)'}
+                    .
+                  </span>
+                ) : (
+                  <span>
+                    The official PDF attachment includes <strong>{emailModalDoc.fullLegalName}</strong> and the offered
+                    rate of pay (<strong>{formatOfferedPayRate(emailModalDoc.payRateAmount, emailModalDoc.payRateUnit)}</strong>).
+                  </span>
+                )}
               </div>
 
               <div className="flex items-center justify-end gap-2 pt-2">
@@ -2142,8 +2654,7 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
                 </div>
                 <div>
                   <h3 className="text-base font-extrabold">
-                    Unlock Finalized{' '}
-                    {unlockModalDoc.documentType === 'offer_letter' ? 'Offer Letter' : 'Employment Document'}
+                    Unlock Finalized {getDocumentTypeMeta(unlockModalDoc.documentType).label}
                   </h3>
                   <p className="text-[11px] text-amber-100 mt-0.5">
                     {unlockModalDoc.referenceNumber} &bull; {unlockModalDoc.fullLegalName}

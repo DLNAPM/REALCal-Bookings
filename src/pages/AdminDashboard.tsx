@@ -3857,9 +3857,9 @@ C.&S.H. Group Properties, LLC
                             if (el) el.scrollIntoView({ behavior: 'smooth' });
                           }}
                           className="text-xs bg-indigo-950 text-amber-200 hover:bg-slate-900 border border-amber-400/50 font-bold px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 shadow-sm cursor-pointer whitespace-nowrap"
-                          title="Create Official Property Manager Offer Letters & Employment Document PDFs with Full Legal Name and Rate of Pay"
+                          title="Create Official Offer Letters, Employment Documents & Proof of Employment PDFs for Property Managers and Staff"
                         >
-                          <Briefcase size={14} className="text-amber-300" /> Offer Letters
+                          <Briefcase size={14} className="text-amber-300" /> HR &amp; Offer Docs
                         </button>
                         <div className="relative group">
                             <button onClick={handleSeedTestData} className="text-xs bg-indigo-100 text-indigo-700 font-bold px-3 py-1.5 rounded-lg hover:bg-indigo-200 transition-colors flex items-center gap-1">

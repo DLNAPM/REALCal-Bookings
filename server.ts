@@ -8771,8 +8771,39 @@ async function startServer() {
     );
   };
 
+  const getOfferDocMeta = (docType: string) => {
+    if (docType === "proof_of_employment") {
+      return {
+        label: "Proof of Employment",
+        heading: "OFFICIAL PROOF OF EMPLOYMENT",
+        filePrefix: "Proof-of-Employment",
+        refPrefix: "POE",
+      };
+    }
+    if (docType === "employment_document") {
+      return {
+        label: "Employment Document",
+        heading: "OFFICIAL EMPLOYMENT DOCUMENT",
+        filePrefix: "Employment-Document",
+        refPrefix: "EMP",
+      };
+    }
+    return {
+      label: "Offer Letter",
+      heading: "OFFICIAL OFFER OF EMPLOYMENT",
+      filePrefix: "Offer-Letter",
+      refPrefix: "OFFER",
+    };
+  };
+
   const sanitizeOfferLetterInput = (raw: any = {}, existing?: any) => {
-    const documentType = raw.documentType === "employment_document" ? "employment_document" : "offer_letter";
+    const documentType =
+      raw.documentType === "proof_of_employment"
+        ? "proof_of_employment"
+        : raw.documentType === "employment_document"
+        ? "employment_document"
+        : "offer_letter";
+    const docMeta = getOfferDocMeta(documentType);
     const isExistingFinalized = existing?.status === "issued";
     const status = isExistingFinalized ? "issued" : raw.status === "issued" ? "issued" : "draft";
     const validUnits = Object.keys(OFFER_PAY_UNIT_LABELS);
@@ -8785,7 +8816,7 @@ async function startServer() {
       `pm-doc-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 
     const year = new Date().getFullYear();
-    const defaultRef = `${documentType === "offer_letter" ? "OFFER" : "EMP"}-${year}-${Math.floor(100000 + Math.random() * 900000)}`;
+    const defaultRef = `${docMeta.refPrefix}-${year}-${Math.floor(100000 + Math.random() * 900000)}`;
     const sanitizeRefLabel = (val: any) =>
       String(val || "")
         .replace(/[^a-zA-Z0-9 _#./-]/g, "")
@@ -8793,7 +8824,7 @@ async function startServer() {
         .trim()
         .slice(0, 60);
 
-    // Allow Admin to create/edit Offer Number/Name only while NOT finalized; lock once finalized ('issued')
+    // Allow Admin to create/edit Offer/Document Number/Name only while NOT finalized; lock once finalized ('issued')
     const referenceNumber = isExistingFinalized
       ? sanitizeRefLabel(existing?.referenceNumber) || defaultRef
       : sanitizeRefLabel(raw.referenceNumber) || sanitizeRefLabel(existing?.referenceNumber) || defaultRef;
@@ -8805,6 +8836,31 @@ async function startServer() {
       String(raw.companyAddress || existing?.companyAddress || "2844 Stonewall Tell Rd, Atlanta, GA 30331")
         .trim()
         .slice(0, 200) || "2844 Stonewall Tell Rd, Atlanta, GA 30331";
+
+    const agreementEndDate =
+      raw.agreementEndDate !== undefined
+        ? cleanDate(raw.agreementEndDate, "")
+        : cleanDate(existing?.agreementEndDate, "");
+
+    const institutionName = String(
+      raw.institutionName !== undefined ? raw.institutionName : existing?.institutionName || ""
+    )
+      .trim()
+      .slice(0, 160);
+
+    const employmentStatus =
+      String(
+        raw.employmentStatus !== undefined
+          ? raw.employmentStatus
+          : existing?.employmentStatus || "Active / Currently Employed"
+      )
+        .trim()
+        .slice(0, 80) || "Active / Currently Employed";
+
+    const includeCompensationInProof =
+      raw.includeCompensationInProof !== undefined
+        ? Boolean(raw.includeCompensationInProof)
+        : Boolean(existing?.includeCompensationInProof);
 
     return {
       id,
@@ -8822,9 +8878,12 @@ async function startServer() {
       cityStateZip: String(raw.cityStateZip || "").trim().slice(0, 120),
       jobTitle: String(raw.jobTitle || "Property Manager").trim().slice(0, 100),
       employmentClassification: String(raw.employmentClassification || "Full-Time Employee (W-2)").trim().slice(0, 80),
+      employmentStatus,
+      institutionName,
+      includeCompensationInProof,
       assignedPropertyName: String(raw.assignedPropertyName || "All Managed Properties (Portfolio-Wide)").trim().slice(0, 140),
       startDate: cleanDate(raw.startDate, new Date().toISOString().split("T")[0]),
-      agreementEndDate: cleanDate(raw.agreementEndDate, existing?.agreementEndDate || ""),
+      agreementEndDate,
       workSchedule: String(raw.workSchedule || "").trim().slice(0, 160),
       payRateAmount: isFinite(payRateAmount) && payRateAmount > 0 ? payRateAmount : 0,
       payRateUnit,
@@ -8851,7 +8910,10 @@ async function startServer() {
     return new Promise((resolve, reject) => {
       try {
         const isOffer = docData.documentType === "offer_letter";
-        const headingTitle = isOffer ? "OFFICIAL OFFER OF EMPLOYMENT" : "OFFICIAL EMPLOYMENT DOCUMENT";
+        const isProof = docData.documentType === "proof_of_employment";
+        const docMeta = getOfferDocMeta(docData.documentType);
+        const headingTitle = docMeta.heading;
+        const showProofComp = Boolean(docData.includeCompensationInProof) && Number(docData.payRateAmount) > 0;
         const payFormatted = formatOfferPayRateServer(docData.payRateAmount, docData.payRateUnit);
         const docDateFormatted = formatOfferDateServer(docData.documentDate);
         const startDateFormatted = formatOfferDateServer(docData.startDate);
@@ -8859,9 +8921,14 @@ async function startServer() {
         const offerAcceptedFormatted = docData.offerAcceptedDate
           ? formatOfferDateServer(docData.offerAcceptedDate)
           : docDateFormatted;
-        const agreementEndFormatted = docData.agreementEndDate
+        const hasEndDate = Boolean(docData.agreementEndDate && /^\d{4}-\d{2}-\d{2}$/.test(docData.agreementEndDate));
+        const agreementEndFormatted = hasEndDate
           ? formatOfferDateServer(docData.agreementEndDate)
+          : isProof
+          ? "Ongoing / Active (No Scheduled End Date)"
           : "Ongoing";
+        const employmentStatusLabel = String(docData.employmentStatus || "Active / Currently Employed").trim();
+        const institutionName = String(docData.institutionName || "").trim();
 
         // 1-Page Executive Margins: 0.5in left/right (36pt), compact top/bottom so all sections & footer fit on strictly 1 Letter page (612 x 792pt)
         const LEFT = 36;
@@ -8892,7 +8959,7 @@ async function startServer() {
 
         // 1. Executive Navy Header Band (Compact 76pt + 3pt Gold Rule, includes Company Address)
         const companyAddr = String(docData.companyAddress || "2844 Stonewall Tell Rd, Atlanta, GA 30331").trim();
-        const refDisplay = String(docData.referenceNumber || "OFFER-DOC").trim();
+        const refDisplay = String(docData.referenceNumber || (isProof ? "POE-DOC" : "OFFER-DOC")).trim();
         const refFontSize = refDisplay.length > 26 ? 8.0 : refDisplay.length > 18 ? 9.0 : 10.2;
 
         pdf.rect(0, 0, 612, 76).fill("#0b192c");
@@ -8918,7 +8985,14 @@ async function startServer() {
           .fillColor("#94a3b8")
           .font("Helvetica")
           .fontSize(7.1)
-          .text("CONFIDENTIAL HUMAN RESOURCES & EMPLOYMENT RECORD", LEFT, 58, { lineBreak: false });
+          .text(
+            isProof
+              ? "OFFICIAL INSTITUTIONAL EMPLOYMENT VERIFICATION RECORD"
+              : "CONFIDENTIAL HUMAN RESOURCES & EMPLOYMENT RECORD",
+            LEFT,
+            58,
+            { lineBreak: false }
+          );
 
         pdf
           .fillColor("#e2c285")
@@ -8936,14 +9010,21 @@ async function startServer() {
           .fontSize(8.1)
           .text(`Issued: ${docDateFormatted}`, 336, 46, { width: RIGHT - 336, align: "right", lineBreak: false });
 
-        // 2. Property Manager Full Legal Name Block
+        // 2. Full Legal Name / Subject Block
         let y = 88;
-        const contactParts = [
-          docData.streetAddress,
-          docData.cityStateZip,
-          docData.managerEmail ? `Email: ${docData.managerEmail}` : "",
-          docData.managerPhone ? `Phone: ${docData.managerPhone}` : "",
-        ].filter(Boolean);
+        const contactParts = isProof
+          ? [
+              institutionName ? `Prepared For: ${institutionName}` : "Prepared For: To Whom It May Concern (Requesting Institution)",
+              docData.jobTitle ? `Title: ${docData.jobTitle}` : "",
+              docData.managerEmail ? `Email: ${docData.managerEmail}` : "",
+              docData.managerPhone ? `Phone: ${docData.managerPhone}` : "",
+            ].filter(Boolean)
+          : [
+              docData.streetAddress,
+              docData.cityStateZip,
+              docData.managerEmail ? `Email: ${docData.managerEmail}` : "",
+              docData.managerPhone ? `Phone: ${docData.managerPhone}` : "",
+            ].filter(Boolean);
         const contactText = contactParts.join("  •  ");
         pdf.font("Helvetica").fontSize(8.2);
         const contactHeight = contactText ? pdf.heightOfString(contactText, { width: CONTENT_W - 22 }) : 0;
@@ -8956,7 +9037,11 @@ async function startServer() {
           .fillColor("#64748b")
           .font("Helvetica-Bold")
           .fontSize(7.2)
-          .text("PROPERTY MANAGER — FULL LEGAL NAME", LEFT + 12, y + 7);
+          .text(
+            isProof ? "EMPLOYEE / STAFF VERIFICATION — FULL LEGAL NAME" : "PROPERTY MANAGER — FULL LEGAL NAME",
+            LEFT + 12,
+            y + 7
+          );
         pdf
           .fillColor("#0f172a")
           .font("Helvetica-Bold")
@@ -8977,10 +9062,18 @@ async function startServer() {
           .fillColor("#0f172a")
           .font("Times-Roman")
           .fontSize(bodyFontSize + 0.5)
-          .text(`Dear ${docData.fullLegalName},`, LEFT, y);
+          .text(isProof ? "To Whom It May Concern," : `Dear ${docData.fullLegalName},`, LEFT, y);
         y = pdf.y + 4;
 
-        const openingBody = isOffer
+        const openingBody = isProof
+          ? `This letter serves as official Proof of Employment for ${docData.fullLegalName} with C&SH Group Properties, LLC.${
+              institutionName ? ` This verification is issued at the request of ${institutionName}.` : ""
+            } We confirm that ${docData.fullLegalName} holds the title of ${docData.jobTitle} (${docData.employmentClassification}), supporting ${docData.assignedPropertyName}, with an official Hiring Date of ${startDateFormatted}.${
+              hasEndDate
+                ? ` The current employment / contract term is scheduled through ${agreementEndFormatted}.`
+                : ` Their employment status is currently ${employmentStatusLabel} with no scheduled end date at this time.`
+            }`
+          : isOffer
           ? `C&SH Group Properties, LLC is pleased to extend this formal Offer of Employment to ${docData.fullLegalName} for the position of ${docData.jobTitle}, assigned to ${docData.assignedPropertyName}, with an anticipated start date of ${startDateFormatted}. Below are the official terms of your appointment and offered rate of pay.`
           : `Thank you for accepting our Offer of Employment on ${offerAcceptedFormatted}. This official Employment Document confirms your appointment, offered rate of pay, and the date terms of your Current Employment Agreement with C&SH Group Properties, LLC serving as ${docData.jobTitle} for ${docData.assignedPropertyName}, from ${startDateFormatted} to ${agreementEndFormatted}, at which time a formal review will be conducted to determine offering an extension of services.`;
 
@@ -8991,25 +9084,47 @@ async function startServer() {
           .text(openingBody, LEFT, y, { width: CONTENT_W, lineGap: 1.5 });
         y = pdf.y + sectionGap;
 
-        // 4. Highlighted Compensation & Offered Rate of Pay Box (Compact 2-Column Grid)
-        const leftColItems: [string, string][] = [
-          ["Full Legal Name", docData.fullLegalName],
-          ["Position / Title", docData.jobTitle],
-          ["Assigned Property", docData.assignedPropertyName],
-        ];
-        const rightColItems: [string, string][] = [
-          ["Classification", docData.employmentClassification],
-          ["Pay Schedule", docData.paySchedule],
-          isOffer
-            ? ["Effective Start Date", startDateFormatted]
-            : ["Offer Accepted", offerAcceptedFormatted],
-        ];
+        // 4. Highlighted Summary Box (Verification Summary for Proof of Employment; Compensation Box for Offer/Employment)
+        const leftColItems: [string, string][] = isProof
+          ? [
+              ["Full Legal Name", docData.fullLegalName],
+              ["Title / Position", docData.jobTitle],
+              ["Employment Status", employmentStatusLabel],
+              ["Assigned Property", docData.assignedPropertyName],
+            ]
+          : [
+              ["Full Legal Name", docData.fullLegalName],
+              ["Position / Title", docData.jobTitle],
+              ["Assigned Property", docData.assignedPropertyName],
+            ];
+        const rightColItems: [string, string][] = isProof
+          ? [
+              ["Hiring Date", startDateFormatted],
+              ["Contract End Date", agreementEndFormatted],
+              ["Classification", docData.employmentClassification],
+              ...(showProofComp
+                ? ([["Verified Pay Rate", payFormatted]] as [string, string][])
+                : ([["Verification Date", docDateFormatted]] as [string, string][])),
+            ]
+          : [
+              ["Classification", docData.employmentClassification],
+              ["Pay Schedule", docData.paySchedule],
+              isOffer
+                ? ["Effective Start Date", startDateFormatted]
+                : ["Offer Accepted", offerAcceptedFormatted],
+            ];
         const fullWidthExtras: [string, string][] = [];
-        if (!isOffer) {
-          fullWidthExtras.push(["Agreement Term", `${startDateFormatted} to ${agreementEndFormatted}`]);
+        if (isProof) {
+          if (institutionName) fullWidthExtras.push(["Institution", institutionName]);
+          if (docData.workSchedule) fullWidthExtras.push(["Work Schedule", docData.workSchedule]);
+          if (showProofComp && docData.paySchedule) fullWidthExtras.push(["Pay Schedule", docData.paySchedule]);
+        } else {
+          if (!isOffer) {
+            fullWidthExtras.push(["Agreement Term", `${startDateFormatted} to ${agreementEndFormatted}`]);
+          }
+          if (docData.workSchedule) fullWidthExtras.push(["Work Schedule", docData.workSchedule]);
+          if (docData.bonusAndBenefits) fullWidthExtras.push(["Bonus & Benefits", docData.bonusAndBenefits]);
         }
-        if (docData.workSchedule) fullWidthExtras.push(["Work Schedule", docData.workSchedule]);
-        if (docData.bonusAndBenefits) fullWidthExtras.push(["Bonus & Benefits", docData.bonusAndBenefits]);
 
         const colWidth = (CONTENT_W - 32) / 2; // 254pt each
         const labelW = 88;
@@ -9042,12 +9157,25 @@ async function startServer() {
           .fillColor("#c7d2fe")
           .font("Helvetica-Bold")
           .fontSize(7.2)
-          .text("OFFERED RATE OF PAY & COMPENSATION TERMS", LEFT + 12, y + 7);
+          .text(
+            isProof
+              ? "OFFICIAL EMPLOYMENT VERIFICATION SUMMARY"
+              : "OFFERED RATE OF PAY & COMPENSATION TERMS",
+            LEFT + 12,
+            y + 7
+          );
         pdf
           .fillColor("#ffffff")
           .font("Helvetica-Bold")
-          .fontSize(13.5)
-          .text(payFormatted, LEFT + 12, y + 17, { width: CONTENT_W - 24 });
+          .fontSize(isProof ? 12.2 : 13.5)
+          .text(
+            isProof
+              ? `${docData.jobTitle}  —  ${employmentStatusLabel}`
+              : payFormatted,
+            LEFT + 12,
+            y + 17,
+            { width: CONTENT_W - 24, lineBreak: false, ellipsis: true }
+          );
 
         let cy = y + bannerH + 8;
         const rightColX = LEFT + 12 + colWidth + 8;
@@ -9077,7 +9205,9 @@ async function startServer() {
         const MAX_SIG_Y = FOOTER_RULE_Y - SIG_BLOCK_HEIGHT - 8; // 674
 
         // Measure closing line height in advance
-        const closingLine = isOffer
+        const closingLine = isProof
+          ? `Should your institution require any further verification or confirmation regarding ${docData.fullLegalName}'s employment with C&SH Group Properties, LLC, please contact us directly at ${docData.signatoryPhone || "404-910-3194"} or ${docData.signatoryEmail || "candsh@cashgroupproperties.com"} and reference document ${docData.referenceNumber}.`
+          : isOffer
           ? `We are excited to welcome ${docData.fullLegalName} to C&SH Group Properties, LLC.${
               expDateFormatted
                 ? ` Please sign and return this Offer Letter on or before ${expDateFormatted} to confirm acceptance of these terms.`
@@ -9089,39 +9219,57 @@ async function startServer() {
         const closingHeight = pdf.heightOfString(closingLine, { width: CONTENT_W, lineGap: 1.5 });
         const maxMiddleBottomY = MAX_SIG_Y - closingHeight - 16;
 
-        // 5. Core Responsibilities (strictly bounded within 1-page budget)
+        // 5. Short Description of Duties / Core Responsibilities (strictly bounded within 1-page budget)
         if (duties.length > 0 && y < maxMiddleBottomY - 24) {
           pdf
             .fillColor("#0f172a")
             .font("Helvetica-Bold")
             .fontSize(9.2)
-            .text("Core Property Management Responsibilities", LEFT, y);
+            .text(
+              isProof ? "Short Description of Duties" : "Core Property Management Responsibilities",
+              LEFT,
+              y
+            );
           y = pdf.y + 4;
 
           const termsReserve = additionalTerms ? 48 : 0;
           const dutiesCeiling = maxMiddleBottomY - termsReserve;
 
-          for (const duty of duties) {
-            pdf.font("Helvetica").fontSize(dutyFontSize);
-            const h = pdf.heightOfString(`•  ${duty}`, { width: CONTENT_W - 10, lineGap: 1 });
-            if (y + h > dutiesCeiling) break;
+          if (isProof && duties.length === 1) {
+            const availH = Math.max(18, dutiesCeiling - y);
             pdf
               .fillColor("#1e293b")
               .font("Helvetica")
-              .fontSize(dutyFontSize)
-              .text(`•  ${duty}`, LEFT + 6, y, { width: CONTENT_W - 10, lineGap: 1 });
-            y = pdf.y + 2.5;
+              .fontSize(dutyFontSize + 0.2)
+              .text(duties[0], LEFT, y, { width: CONTENT_W, height: availH, ellipsis: true, lineGap: 1.4 });
+            y = Math.min(pdf.y + sectionGap - 3, dutiesCeiling);
+          } else {
+            for (const duty of duties) {
+              pdf.font("Helvetica").fontSize(dutyFontSize);
+              const h = pdf.heightOfString(`•  ${duty}`, { width: CONTENT_W - 10, lineGap: 1 });
+              if (y + h > dutiesCeiling) break;
+              pdf
+                .fillColor("#1e293b")
+                .font("Helvetica")
+                .fontSize(dutyFontSize)
+                .text(`•  ${duty}`, LEFT + 6, y, { width: CONTENT_W - 10, lineGap: 1 });
+              y = pdf.y + 2.5;
+            }
+            y += sectionGap - 3;
           }
-          y += sectionGap - 3;
         }
 
-        // 6. Additional Terms & Special Provisions (if any, clipped safely within 1-page budget)
+        // 6. Additional Terms / Verification Notes (if any, clipped safely within 1-page budget)
         if (additionalTerms && y < maxMiddleBottomY - 22) {
           pdf
             .fillColor("#0f172a")
             .font("Helvetica-Bold")
             .fontSize(9.2)
-            .text("Additional Terms & Special Provisions", LEFT, y);
+            .text(
+              isProof ? "Additional Verification Notes" : "Additional Terms & Special Provisions",
+              LEFT,
+              y
+            );
           y = pdf.y + 3;
           const availH = Math.max(18, maxMiddleBottomY - y);
           pdf
@@ -9146,12 +9294,16 @@ async function startServer() {
           .text(closingLine, LEFT, closingY, { width: CONTENT_W, lineGap: 1.5 });
         y = pdf.y + 12;
 
-        // 8. Dual Signature & Acceptance Block (Always anchored cleanly on Page 1)
+        // 8. Signature / Verification Block (Always anchored cleanly on Page 1)
         const sigY = Math.min(Math.max(y + 4, 646), MAX_SIG_Y);
         const rightSigX = 324;
 
         // Left: Company Signatory
-        pdf.fillColor("#64748b").font("Helvetica-Bold").fontSize(8).text("ISSUED & AUTHORIZED BY:", LEFT, sigY, { lineBreak: false });
+        pdf
+          .fillColor("#64748b")
+          .font("Helvetica-Bold")
+          .fontSize(8)
+          .text(isProof ? "VERIFIED & AUTHORIZED BY:" : "ISSUED & AUTHORIZED BY:", LEFT, sigY, { lineBreak: false });
         pdf.strokeColor("#334155").lineWidth(0.8).moveTo(LEFT, sigY + 24).lineTo(276, sigY + 24).stroke();
         pdf
           .fillColor("#0f172a")
@@ -9166,20 +9318,51 @@ async function startServer() {
           .text(companyAddr, LEFT, sigY + 50, { width: 245, lineBreak: false, ellipsis: true });
         pdf.fillColor("#475569").font("Helvetica").fontSize(7.8).text(`Date: ${docDateFormatted}`, LEFT, sigY + 60, { lineBreak: false });
 
-        // Right: Property Manager Acceptance
-        pdf.fillColor("#64748b").font("Helvetica-Bold").fontSize(8).text("ACKNOWLEDGED & ACCEPTED BY:", rightSigX, sigY, { lineBreak: false });
-        pdf.strokeColor("#334155").lineWidth(0.8).moveTo(rightSigX, sigY + 24).lineTo(RIGHT, sigY + 24).stroke();
-        pdf
-          .fillColor("#0f172a")
-          .font("Helvetica-Bold")
-          .fontSize(9.3)
-          .text(docData.fullLegalName, rightSigX, sigY + 29, { width: RIGHT - rightSigX, lineBreak: false });
-        pdf
-          .fillColor("#334155")
-          .font("Helvetica")
-          .fontSize(8.2)
-          .text(`Full Legal Name  |  ${docData.jobTitle}`, rightSigX, sigY + 40, { width: RIGHT - rightSigX, lineBreak: false });
-        pdf.fillColor("#475569").font("Helvetica").fontSize(7.8).text("Date: ________________________", rightSigX, sigY + 52, { lineBreak: false });
+        if (isProof) {
+          // Right: Institutional Verification Stamp Box (no employee counter-signature needed)
+          pdf.rect(rightSigX, sigY + 2, RIGHT - rightSigX, 66).fillAndStroke("#f8fafc", "#cbd5e1");
+          pdf.rect(rightSigX, sigY + 2, 3.5, 66).fill("#c9a86a");
+          pdf
+            .fillColor("#0b192c")
+            .font("Helvetica-Bold")
+            .fontSize(7.8)
+            .text("EMPLOYER VERIFICATION CONTACT", rightSigX + 10, sigY + 9, { lineBreak: false });
+          pdf
+            .fillColor("#334155")
+            .font("Helvetica-Bold")
+            .fontSize(8.2)
+            .text(`Ref #: ${docData.referenceNumber}`, rightSigX + 10, sigY + 22, { width: RIGHT - rightSigX - 16, lineBreak: false, ellipsis: true });
+          pdf
+            .fillColor("#475569")
+            .font("Helvetica")
+            .fontSize(7.8)
+            .text(`Direct Phone: ${docData.signatoryPhone || "404-910-3194"}`, rightSigX + 10, sigY + 34, { width: RIGHT - rightSigX - 16, lineBreak: false, ellipsis: true });
+          pdf
+            .fillColor("#475569")
+            .font("Helvetica")
+            .fontSize(7.8)
+            .text(`Email: ${docData.signatoryEmail || "candsh@cashgroupproperties.com"}`, rightSigX + 10, sigY + 45, { width: RIGHT - rightSigX - 16, lineBreak: false, ellipsis: true });
+          pdf
+            .fillColor("#64748b")
+            .font("Helvetica")
+            .fontSize(7.2)
+            .text(`Verified On: ${docDateFormatted}`, rightSigX + 10, sigY + 56, { lineBreak: false });
+        } else {
+          // Right: Property Manager Acceptance
+          pdf.fillColor("#64748b").font("Helvetica-Bold").fontSize(8).text("ACKNOWLEDGED & ACCEPTED BY:", rightSigX, sigY, { lineBreak: false });
+          pdf.strokeColor("#334155").lineWidth(0.8).moveTo(rightSigX, sigY + 24).lineTo(RIGHT, sigY + 24).stroke();
+          pdf
+            .fillColor("#0f172a")
+            .font("Helvetica-Bold")
+            .fontSize(9.3)
+            .text(docData.fullLegalName, rightSigX, sigY + 29, { width: RIGHT - rightSigX, lineBreak: false });
+          pdf
+            .fillColor("#334155")
+            .font("Helvetica")
+            .fontSize(8.2)
+            .text(`Full Legal Name  |  ${docData.jobTitle}`, rightSigX, sigY + 40, { width: RIGHT - rightSigX, lineBreak: false });
+          pdf.fillColor("#475569").font("Helvetica").fontSize(7.8).text("Date: ________________________", rightSigX, sigY + 52, { lineBreak: false });
+        }
 
         // 9. Footer (Strictly inside bottom margin — never creates Page 2)
         pdf.strokeColor("#e2e8f0").lineWidth(0.8).moveTo(LEFT, FOOTER_RULE_Y).lineTo(RIGHT, FOOTER_RULE_Y).stroke();
@@ -9226,10 +9409,14 @@ async function startServer() {
       const sanitized = sanitizeOfferLetterInput(req.body || {}, existing);
 
       if (!sanitized.fullLegalName || sanitized.fullLegalName.length < 2) {
-        return res.status(400).json({ success: false, error: "Property Manager's Full Legal Name is required." });
+        return res.status(400).json({ success: false, error: "Employee or Property Manager's Full Legal Name is required." });
       }
-      if (!sanitized.payRateAmount || sanitized.payRateAmount <= 0) {
+      const needsPayRate = sanitized.documentType !== "proof_of_employment" || sanitized.includeCompensationInProof;
+      if (needsPayRate && (!sanitized.payRateAmount || sanitized.payRateAmount <= 0)) {
         return res.status(400).json({ success: false, error: "A valid offered Rate of Pay greater than 0 is required." });
+      }
+      if (sanitized.documentType === "proof_of_employment" && !sanitized.startDate) {
+        return res.status(400).json({ success: false, error: "Hiring Date is required for Proof of Employment." });
       }
 
       saveLocalOfferLetter(sanitized);
@@ -9346,21 +9533,22 @@ async function startServer() {
       }
 
       if (!targetDoc || !targetDoc.fullLegalName) {
-        return res.status(400).json({ success: false, error: "Property Manager's Full Legal Name is required to generate PDF." });
+        return res.status(400).json({ success: false, error: "Employee or Property Manager's Full Legal Name is required to generate PDF." });
       }
-      if (!targetDoc.payRateAmount || targetDoc.payRateAmount <= 0) {
+      const needsPayRatePdf = targetDoc.documentType !== "proof_of_employment" || targetDoc.includeCompensationInProof;
+      if (needsPayRatePdf && (!targetDoc.payRateAmount || targetDoc.payRateAmount <= 0)) {
         return res.status(400).json({ success: false, error: "Offered Rate of Pay is required to generate PDF." });
       }
 
       const pdfBuffer = await createOfferLetterPDF(targetDoc);
+      const docMeta = getOfferDocMeta(targetDoc.documentType);
       const safeName = targetDoc.fullLegalName.replace(/[^a-zA-Z0-9]+/g, "-").replace(/^-|-$/g, "");
       const safeRef =
-        String(targetDoc.referenceNumber || "OFFER")
+        String(targetDoc.referenceNumber || docMeta.refPrefix)
           .replace(/[^a-zA-Z0-9_-]+/g, "-")
           .replace(/^-|-$/g, "")
-          .slice(0, 40) || "OFFER";
-      const prefix = targetDoc.documentType === "offer_letter" ? "Offer-Letter" : "Employment-Document";
-      const filename = `${prefix}-${safeName || "Property-Manager"}-${safeRef}.pdf`;
+          .slice(0, 40) || docMeta.refPrefix;
+      const filename = `${docMeta.filePrefix}-${safeName || "Staff"}-${safeRef}.pdf`;
 
       res.setHeader("Content-Type", "application/pdf");
       res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
@@ -9393,49 +9581,68 @@ async function startServer() {
       const targetDoc = sanitizeOfferLetterInput(req.body?.document || existing || {}, existing);
       targetDoc.status = "issued";
 
-      if (!targetDoc.fullLegalName || !targetDoc.payRateAmount || targetDoc.payRateAmount <= 0) {
+      const needsPayRateEmail = targetDoc.documentType !== "proof_of_employment" || targetDoc.includeCompensationInProof;
+      if (!targetDoc.fullLegalName || (needsPayRateEmail && (!targetDoc.payRateAmount || targetDoc.payRateAmount <= 0))) {
         return res.status(400).json({
           success: false,
-          error: "Full Legal Name and offered Rate of Pay are required before emailing.",
+          error: needsPayRateEmail
+            ? "Full Legal Name and offered Rate of Pay are required before emailing."
+            : "Full Legal Name is required before emailing.",
         });
       }
 
       const pdfBuffer = await createOfferLetterPDF(targetDoc);
+      const docMeta = getOfferDocMeta(targetDoc.documentType);
       const safeName = targetDoc.fullLegalName.replace(/[^a-zA-Z0-9]+/g, "-").replace(/^-|-$/g, "");
       const safeRef =
-        String(targetDoc.referenceNumber || "OFFER")
+        String(targetDoc.referenceNumber || docMeta.refPrefix)
           .replace(/[^a-zA-Z0-9_-]+/g, "-")
           .replace(/^-|-$/g, "")
-          .slice(0, 40) || "OFFER";
-      const docTypeLabel = targetDoc.documentType === "offer_letter" ? "Offer Letter" : "Employment Document";
-      const prefix = targetDoc.documentType === "offer_letter" ? "Offer-Letter" : "Employment-Document";
-      const filename = `${prefix}-${safeName || "Property-Manager"}-${safeRef}.pdf`;
+          .slice(0, 40) || docMeta.refPrefix;
+      const docTypeLabel = docMeta.label;
+      const filename = `${docMeta.filePrefix}-${safeName || "Staff"}-${safeRef}.pdf`;
       const payFormatted = formatOfferPayRateServer(targetDoc.payRateAmount, targetDoc.payRateUnit);
 
       const subject = `C&SH Group Properties, LLC — Official ${docTypeLabel} (${targetDoc.fullLegalName})`;
       const isOfferEmail = targetDoc.documentType === "offer_letter";
+      const isProofEmail = targetDoc.documentType === "proof_of_employment";
+      const showProofCompEmail = Boolean(targetDoc.includeCompensationInProof) && Number(targetDoc.payRateAmount) > 0;
       const offerAcceptedStr = targetDoc.offerAcceptedDate
         ? formatOfferDateServer(targetDoc.offerAcceptedDate)
         : formatOfferDateServer(targetDoc.documentDate);
       const agreementStartStr = formatOfferDateServer(targetDoc.startDate);
       const agreementEndStr = targetDoc.agreementEndDate
         ? formatOfferDateServer(targetDoc.agreementEndDate)
+        : isProofEmail
+        ? "Ongoing / Active (No Scheduled End Date)"
         : "Ongoing";
 
-      const plainText =
-        `Dear ${targetDoc.fullLegalName},\n\n` +
-        `${customMessage ? `${customMessage}\n\n` : ""}` +
-        (isOfferEmail
-          ? `Please find attached your official ${docTypeLabel} (Ref: ${targetDoc.referenceNumber}) from C&SH Group Properties, LLC.\n\n`
-          : `Thank you for accepting our Offer of Employment on ${offerAcceptedStr}. Please find attached your official ${docTypeLabel} (Ref: ${targetDoc.referenceNumber}) confirming the terms of your Current Employment Agreement from ${agreementStartStr} to ${agreementEndStr}, at which time a formal review will be conducted to determine offering an extension of services.\n\n`) +
-        `Full Legal Name: ${targetDoc.fullLegalName}\n` +
-        `Position: ${targetDoc.jobTitle}\n` +
-        `Offered Rate of Pay: ${payFormatted}\n` +
-        `Assigned Property: ${targetDoc.assignedPropertyName}\n` +
-        (isOfferEmail
-          ? `Start Date: ${agreementStartStr}\n\n`
-          : `Offer Accepted Date: ${offerAcceptedStr}\nCurrent Employment Agreement Term: ${agreementStartStr} to ${agreementEndStr}\n\n`) +
-        `Sincerely,\n${targetDoc.signatoryName}\nC&SH Group Properties, LLC\n${targetDoc.companyAddress}\nE: ${targetDoc.signatoryEmail}\nP: ${targetDoc.signatoryPhone}`;
+      const plainText = isProofEmail
+        ? `To Whom It May Concern,\n\n` +
+          `${customMessage ? `${customMessage}\n\n` : ""}` +
+          `Please find attached the official Proof of Employment letter (Ref: ${targetDoc.referenceNumber}) issued by C&SH Group Properties, LLC for ${targetDoc.fullLegalName}.\n\n` +
+          `Full Legal Name: ${targetDoc.fullLegalName}\n` +
+          `Title: ${targetDoc.jobTitle} (${targetDoc.employmentClassification})\n` +
+          `Employment Status: ${targetDoc.employmentStatus || "Active / Currently Employed"}\n` +
+          `Hiring Date: ${agreementStartStr}\n` +
+          `Employment / Contract End Date: ${agreementEndStr}\n` +
+          (showProofCompEmail ? `Verified Rate of Pay: ${payFormatted}\n` : "") +
+          `Assigned Property: ${targetDoc.assignedPropertyName}\n\n` +
+          `Should your institution require additional verification, please contact us directly.\n\n` +
+          `Sincerely,\n${targetDoc.signatoryName}\nC&SH Group Properties, LLC\n${targetDoc.companyAddress}\nE: ${targetDoc.signatoryEmail}\nP: ${targetDoc.signatoryPhone}`
+        : `Dear ${targetDoc.fullLegalName},\n\n` +
+          `${customMessage ? `${customMessage}\n\n` : ""}` +
+          (isOfferEmail
+            ? `Please find attached your official ${docTypeLabel} (Ref: ${targetDoc.referenceNumber}) from C&SH Group Properties, LLC.\n\n`
+            : `Thank you for accepting our Offer of Employment on ${offerAcceptedStr}. Please find attached your official ${docTypeLabel} (Ref: ${targetDoc.referenceNumber}) confirming the terms of your Current Employment Agreement from ${agreementStartStr} to ${agreementEndStr}, at which time a formal review will be conducted to determine offering an extension of services.\n\n`) +
+          `Full Legal Name: ${targetDoc.fullLegalName}\n` +
+          `Position: ${targetDoc.jobTitle}\n` +
+          `Offered Rate of Pay: ${payFormatted}\n` +
+          `Assigned Property: ${targetDoc.assignedPropertyName}\n` +
+          (isOfferEmail
+            ? `Start Date: ${agreementStartStr}\n\n`
+            : `Offer Accepted Date: ${offerAcceptedStr}\nCurrent Employment Agreement Term: ${agreementStartStr} to ${agreementEndStr}\n\n`) +
+          `Sincerely,\n${targetDoc.signatoryName}\nC&SH Group Properties, LLC\n${targetDoc.companyAddress}\nE: ${targetDoc.signatoryEmail}\nP: ${targetDoc.signatoryPhone}`;
 
       const emailHtml = `
         <div style="font-family: Arial, Helvetica, sans-serif; max-width: 640px; margin: 0 auto; border: 1px solid #e2e8f0; border-radius: 14px; overflow: hidden; background: #ffffff;">
@@ -9446,26 +9653,41 @@ async function startServer() {
             <div style="margin-top: 4px; font-size: 12px; color: #cbd5e1;">Reference: <strong>${escapeMaintHtml(targetDoc.referenceNumber)}</strong></div>
           </div>
           <div style="padding: 24px 26px; color: #1e293b; font-size: 13.5px; line-height: 1.6;">
-            <p style="margin-top: 0;">Dear <strong>${escapeMaintHtml(targetDoc.fullLegalName)}</strong>,</p>
+            <p style="margin-top: 0;">${isProofEmail ? "To Whom It May Concern," : `Dear <strong>${escapeMaintHtml(targetDoc.fullLegalName)}</strong>,`}</p>
             ${customMessage ? `<p style="background: #f8fafc; border-left: 3px solid #6366f1; padding: 10px 14px; margin: 14px 0;">${escapeMaintHtml(customMessage)}</p>` : ""}
             ${
-              isOfferEmail
+              isProofEmail
+                ? `<p>Please find attached the official <strong>Proof of Employment PDF</strong> issued by C&amp;SH Group Properties, LLC verifying the employment of <strong>${escapeMaintHtml(targetDoc.fullLegalName)}</strong>.</p>`
+                : isOfferEmail
                 ? `<p>Please find attached your official <strong>${escapeMaintHtml(docTypeLabel)} PDF</strong> issued by C&amp;SH Group Properties, LLC.</p>`
                 : `<p>Thank you for accepting our Offer of Employment on <strong>${escapeMaintHtml(offerAcceptedStr)}</strong>. Please find attached your official <strong>${escapeMaintHtml(docTypeLabel)} PDF</strong> confirming the terms of your Current Employment Agreement with C&amp;SH Group Properties, LLC from <strong>${escapeMaintHtml(agreementStartStr)}</strong> to <strong>${escapeMaintHtml(agreementEndStr)}</strong>, at which time a formal review will be conducted to determine offering an extension of services.</p>`
             }
             <div style="background: #eef2ff; border: 1px solid #c7d2fe; border-radius: 10px; padding: 14px 18px; margin: 18px 0;">
-              <div style="font-size: 10px; text-transform: uppercase; font-weight: 800; color: #4338ca;">Offered Rate of Pay</div>
-              <div style="font-size: 18px; font-weight: 900; color: #1e1b4b; margin-top: 2px;">${escapeMaintHtml(payFormatted)}</div>
-              <div style="font-size: 12px; color: #334155; margin-top: 8px;">
-                <strong>Full Legal Name:</strong> ${escapeMaintHtml(targetDoc.fullLegalName)}<br/>
-                <strong>Position:</strong> ${escapeMaintHtml(targetDoc.jobTitle)} (${escapeMaintHtml(targetDoc.employmentClassification)})<br/>
-                <strong>Assigned Property:</strong> ${escapeMaintHtml(targetDoc.assignedPropertyName)}<br/>
-                ${
-                  isOfferEmail
-                    ? `<strong>Effective Start Date:</strong> ${escapeMaintHtml(agreementStartStr)}`
-                    : `<strong>Offer Accepted Date:</strong> ${escapeMaintHtml(offerAcceptedStr)}<br/><strong>Current Employment Agreement Term:</strong> ${escapeMaintHtml(agreementStartStr)} to ${escapeMaintHtml(agreementEndStr)}`
-                }
-              </div>
+              ${
+                isProofEmail
+                  ? `<div style="font-size: 10px; text-transform: uppercase; font-weight: 800; color: #4338ca;">Employment Verification Summary</div>
+                     <div style="font-size: 16px; font-weight: 900; color: #1e1b4b; margin-top: 2px;">${escapeMaintHtml(targetDoc.fullLegalName)} — ${escapeMaintHtml(targetDoc.jobTitle)}</div>
+                     <div style="font-size: 12px; color: #334155; margin-top: 8px;">
+                       <strong>Employment Status:</strong> ${escapeMaintHtml(targetDoc.employmentStatus || "Active / Currently Employed")}<br/>
+                       <strong>Classification:</strong> ${escapeMaintHtml(targetDoc.employmentClassification)}<br/>
+                       <strong>Hiring Date:</strong> ${escapeMaintHtml(agreementStartStr)}<br/>
+                       <strong>Employment / Contract End Date:</strong> ${escapeMaintHtml(agreementEndStr)}<br/>
+                       ${showProofCompEmail ? `<strong>Verified Rate of Pay:</strong> ${escapeMaintHtml(payFormatted)}<br/>` : ""}
+                       <strong>Assigned Property:</strong> ${escapeMaintHtml(targetDoc.assignedPropertyName)}
+                     </div>`
+                  : `<div style="font-size: 10px; text-transform: uppercase; font-weight: 800; color: #4338ca;">Offered Rate of Pay</div>
+                     <div style="font-size: 18px; font-weight: 900; color: #1e1b4b; margin-top: 2px;">${escapeMaintHtml(payFormatted)}</div>
+                     <div style="font-size: 12px; color: #334155; margin-top: 8px;">
+                       <strong>Full Legal Name:</strong> ${escapeMaintHtml(targetDoc.fullLegalName)}<br/>
+                       <strong>Position:</strong> ${escapeMaintHtml(targetDoc.jobTitle)} (${escapeMaintHtml(targetDoc.employmentClassification)})<br/>
+                       <strong>Assigned Property:</strong> ${escapeMaintHtml(targetDoc.assignedPropertyName)}<br/>
+                       ${
+                         isOfferEmail
+                           ? `<strong>Effective Start Date:</strong> ${escapeMaintHtml(agreementStartStr)}`
+                           : `<strong>Offer Accepted Date:</strong> ${escapeMaintHtml(offerAcceptedStr)}<br/><strong>Current Employment Agreement Term:</strong> ${escapeMaintHtml(agreementStartStr)} to ${escapeMaintHtml(agreementEndStr)}`
+                       }
+                     </div>`
+              }
             </div>
             <p style="margin-bottom: 0; font-size: 12.5px; color: #475569;">
               Sincerely,<br/>
