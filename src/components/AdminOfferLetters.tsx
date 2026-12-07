@@ -58,6 +58,7 @@ export interface PropertyManagerOfferDoc {
   employmentStatus?: string;
   institutionName?: string;
   includeCompensationInProof?: boolean;
+  includeVerificationClosingInProof?: boolean;
   assignedPropertyName: string;
   startDate: string;
   agreementEndDate?: string;
@@ -293,6 +294,7 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
   const [employmentStatus, setEmploymentStatus] = useState<string>(EMPLOYMENT_STATUS_OPTIONS[0]);
   const [institutionName, setInstitutionName] = useState<string>('');
   const [includeCompensationInProof, setIncludeCompensationInProof] = useState<boolean>(false);
+  const [includeVerificationClosingInProof, setIncludeVerificationClosingInProof] = useState<boolean>(true);
   const [assignedPropertyName, setAssignedPropertyName] = useState<string>('All Managed Properties (Portfolio-Wide)');
   const [startDate, setStartDate] = useState<string>(() => getDateOffsetIso(14));
   const [agreementEndDate, setAgreementEndDate] = useState<string>(() => getDateOffsetIso(379));
@@ -446,6 +448,7 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
     setEmploymentStatus(EMPLOYMENT_STATUS_OPTIONS[0]);
     setInstitutionName('');
     setIncludeCompensationInProof(false);
+    setIncludeVerificationClosingInProof(true);
     setAssignedPropertyName('All Managed Properties (Portfolio-Wide)');
     setStartDate(nextType === 'proof_of_employment' ? getTodayIso() : getDateOffsetIso(14));
     setAgreementEndDate(nextType === 'proof_of_employment' ? '' : getDateOffsetIso(379));
@@ -484,6 +487,9 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
     setEmploymentStatus(doc.employmentStatus || EMPLOYMENT_STATUS_OPTIONS[0]);
     setInstitutionName(doc.institutionName || '');
     setIncludeCompensationInProof(Boolean(doc.includeCompensationInProof));
+    setIncludeVerificationClosingInProof(
+      doc.includeVerificationClosingInProof !== undefined ? Boolean(doc.includeVerificationClosingInProof) : true
+    );
     setAssignedPropertyName(doc.assignedPropertyName || 'All Managed Properties (Portfolio-Wide)');
     setStartDate(doc.startDate || getDateOffsetIso(14));
     setAgreementEndDate(
@@ -581,6 +587,7 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
       employmentStatus,
       institutionName: institutionName.trim(),
       includeCompensationInProof,
+      includeVerificationClosingInProof,
       assignedPropertyName,
       startDate,
       agreementEndDate,
@@ -970,17 +977,17 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
           : ''
       }
 
-      <div class="closing">
-        ${
-          isProof
-            ? `Should your institution require additional verification or confirmation regarding <strong>${escapeHtmlClient(target.fullLegalName)}</strong>&apos;s employment, please contact C&amp;SH Group Properties, LLC at <strong>${escapeHtmlClient(target.signatoryPhone)}</strong> or <strong>${escapeHtmlClient(target.signatoryEmail)}</strong> and reference document <strong>${escapeHtmlClient(target.referenceNumber)}</strong>.`
-            : `${
-                isOffer && target.expirationDate
-                  ? `Please review and confirm your acceptance of this offer on or before <strong>${escapeHtmlClient(formatReadableDate(target.expirationDate))}</strong>. `
-                  : ''
-              }This document serves as an official compensation and engagement record issued by C&amp;SH Group Properties, LLC.`
-        }
-      </div>
+      ${
+        isProof
+          ? target.includeVerificationClosingInProof !== false
+            ? `<div class="closing">Should your institution require any further verification or confirmation regarding <strong>${escapeHtmlClient(target.fullLegalName)}</strong>&apos;s employment with C&amp;SH Group Properties, LLC, please contact us directly at <strong>${escapeHtmlClient(target.signatoryPhone || '404-910-3194')}</strong> or <strong>${escapeHtmlClient(target.signatoryEmail || 'candsh@cashgroupproperties.com')}</strong> and reference document <strong>${escapeHtmlClient(target.referenceNumber)}</strong>.</div>`
+            : ''
+          : `<div class="closing">${
+              isOffer && target.expirationDate
+                ? `Please review and confirm your acceptance of this offer on or before <strong>${escapeHtmlClient(formatReadableDate(target.expirationDate))}</strong>. `
+                : ''
+            }This document serves as an official compensation and engagement record issued by C&amp;SH Group Properties, LLC.</div>`
+      }
     </div>
 
     <div class="sig-wrap">
@@ -1876,6 +1883,30 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
                   />
                 </div>
 
+                {documentType === 'proof_of_employment' && (
+                  <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+                    <label className="flex items-start gap-2.5 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={includeVerificationClosingInProof}
+                        onChange={(e) => setIncludeVerificationClosingInProof(e.target.checked)}
+                        className="mt-0.5 h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 shrink-0 cursor-pointer"
+                      />
+                      <span className="text-[11px] leading-relaxed text-slate-700">
+                        <strong className="text-slate-900 block mb-0.5">
+                          Include Institutional Follow-Up Verification Closing Line (Optional)
+                        </strong>
+                        &ldquo;Should your institution require any further verification or confirmation regarding{' '}
+                        <strong>{fullLegalName.trim() || '[Employee Name]'}</strong>&apos;s employment with C&amp;SH
+                        Group Properties, LLC, please contact us directly at{' '}
+                        <strong>{formatPhoneDisplay(signatoryPhone, '404-910-3194')}</strong> or{' '}
+                        <strong>{signatoryEmail.trim() || 'candsh@cashgroupproperties.com'}</strong> and reference
+                        document <strong>{referenceNumber.trim() || '[Verification Number / Reference]'}</strong>.&rdquo;
+                      </span>
+                    </label>
+                  </div>
+                )}
+
                 {/* Issuing Signatory & Company Address */}
                 <div className="pt-2 border-t border-slate-100 space-y-3">
                   <div>
@@ -2289,6 +2320,18 @@ export const AdminOfferLetters: React.FC<AdminOfferLettersProps> = ({
                       </strong>
                       {additionalTerms}
                     </div>
+                  )}
+
+                  {/* Optional Proof of Employment Closing Line */}
+                  {documentType === 'proof_of_employment' && includeVerificationClosingInProof && (
+                    <p className="font-serif text-[12px] text-slate-600 leading-relaxed">
+                      Should your institution require any further verification or confirmation regarding{' '}
+                      <strong>{fullLegalName.trim() || '[Employee Name]'}</strong>&apos;s employment with C&amp;SH Group
+                      Properties, LLC, please contact us directly at{' '}
+                      <strong>{formatPhoneDisplay(signatoryPhone, '404-910-3194')}</strong> or{' '}
+                      <strong>{signatoryEmail.trim() || 'candsh@cashgroupproperties.com'}</strong> and reference
+                      document <strong>{referenceNumber.trim() || '[Verification Number / Reference]'}</strong>.
+                    </p>
                   )}
 
                   {/* Signature / Verification Preview */}

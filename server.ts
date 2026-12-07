@@ -8862,6 +8862,13 @@ async function startServer() {
         ? Boolean(raw.includeCompensationInProof)
         : Boolean(existing?.includeCompensationInProof);
 
+    const includeVerificationClosingInProof =
+      raw.includeVerificationClosingInProof !== undefined
+        ? Boolean(raw.includeVerificationClosingInProof)
+        : existing?.includeVerificationClosingInProof !== undefined
+        ? Boolean(existing.includeVerificationClosingInProof)
+        : true;
+
     return {
       id,
       referenceNumber,
@@ -8881,6 +8888,7 @@ async function startServer() {
       employmentStatus,
       institutionName,
       includeCompensationInProof,
+      includeVerificationClosingInProof,
       assignedPropertyName: String(raw.assignedPropertyName || "All Managed Properties (Portfolio-Wide)").trim().slice(0, 140),
       startDate: cleanDate(raw.startDate, new Date().toISOString().split("T")[0]),
       agreementEndDate,
@@ -9204,9 +9212,15 @@ async function startServer() {
         const SIG_BLOCK_HEIGHT = 72;
         const MAX_SIG_Y = FOOTER_RULE_Y - SIG_BLOCK_HEIGHT - 8; // 674
 
-        // Measure closing line height in advance
+        // Measure closing line height in advance (optional for Proof of Employment via checkbox)
+        const showProofVerificationClosing =
+          docData.includeVerificationClosingInProof !== undefined
+            ? Boolean(docData.includeVerificationClosingInProof)
+            : true;
         const closingLine = isProof
-          ? `Should your institution require any further verification or confirmation regarding ${docData.fullLegalName}'s employment with C&SH Group Properties, LLC, please contact us directly at ${docData.signatoryPhone || "404-910-3194"} or ${docData.signatoryEmail || "candsh@cashgroupproperties.com"} and reference document ${docData.referenceNumber}.`
+          ? showProofVerificationClosing
+            ? `Should your institution require any further verification or confirmation regarding ${docData.fullLegalName}'s employment with C&SH Group Properties, LLC, please contact us directly at ${docData.signatoryPhone || "404-910-3194"} or ${docData.signatoryEmail || "candsh@cashgroupproperties.com"} and reference document ${docData.referenceNumber}.`
+            : ""
           : isOffer
           ? `We are excited to welcome ${docData.fullLegalName} to C&SH Group Properties, LLC.${
               expDateFormatted
@@ -9216,8 +9230,10 @@ async function startServer() {
           : `This Employment Document is issued by C&SH Group Properties, LLC as an official verification of ${docData.fullLegalName}'s position and offered rate of pay (${payFormatted}).`;
 
         pdf.font("Times-Roman").fontSize(bodyFontSize - 0.3);
-        const closingHeight = pdf.heightOfString(closingLine, { width: CONTENT_W, lineGap: 1.5 });
-        const maxMiddleBottomY = MAX_SIG_Y - closingHeight - 16;
+        const closingHeight = closingLine
+          ? pdf.heightOfString(closingLine, { width: CONTENT_W, lineGap: 1.5 })
+          : 0;
+        const maxMiddleBottomY = MAX_SIG_Y - closingHeight - (closingLine ? 16 : 8);
 
         // 5. Short Description of Duties / Core Responsibilities (strictly bounded within 1-page budget)
         if (duties.length > 0 && y < maxMiddleBottomY - 24) {
@@ -9285,14 +9301,16 @@ async function startServer() {
           y = Math.min(pdf.y + sectionGap - 2, maxMiddleBottomY);
         }
 
-        // 7. Closing Statement
-        const closingY = Math.min(y + 2, MAX_SIG_Y - closingHeight - 12);
-        pdf
-          .fillColor("#334155")
-          .font("Times-Roman")
-          .fontSize(bodyFontSize - 0.3)
-          .text(closingLine, LEFT, closingY, { width: CONTENT_W, lineGap: 1.5 });
-        y = pdf.y + 12;
+        // 7. Closing Statement (if included)
+        if (closingLine) {
+          const closingY = Math.min(y + 2, MAX_SIG_Y - closingHeight - 12);
+          pdf
+            .fillColor("#334155")
+            .font("Times-Roman")
+            .fontSize(bodyFontSize - 0.3)
+            .text(closingLine, LEFT, closingY, { width: CONTENT_W, lineGap: 1.5 });
+          y = pdf.y + 12;
+        }
 
         // 8. Signature / Verification Block (Always anchored cleanly on Page 1)
         const sigY = Math.min(Math.max(y + 4, 646), MAX_SIG_Y);
@@ -9628,7 +9646,9 @@ async function startServer() {
           `Employment / Contract End Date: ${agreementEndStr}\n` +
           (showProofCompEmail ? `Verified Rate of Pay: ${payFormatted}\n` : "") +
           `Assigned Property: ${targetDoc.assignedPropertyName}\n\n` +
-          `Should your institution require additional verification, please contact us directly.\n\n` +
+          (targetDoc.includeVerificationClosingInProof !== false
+            ? `Should your institution require any further verification or confirmation regarding ${targetDoc.fullLegalName}'s employment with C&SH Group Properties, LLC, please contact us directly at ${targetDoc.signatoryPhone || "404-910-3194"} or ${targetDoc.signatoryEmail || "candsh@cashgroupproperties.com"} and reference document ${targetDoc.referenceNumber}.\n\n`
+            : "") +
           `Sincerely,\n${targetDoc.signatoryName}\nC&SH Group Properties, LLC\n${targetDoc.companyAddress}\nE: ${targetDoc.signatoryEmail}\nP: ${targetDoc.signatoryPhone}`
         : `Dear ${targetDoc.fullLegalName},\n\n` +
           `${customMessage ? `${customMessage}\n\n` : ""}` +
